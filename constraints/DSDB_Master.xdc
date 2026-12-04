@@ -3,7 +3,7 @@
 ### - uncomment the lines corresponding to used pins
 ### - rename the used ports (in each line, after get_ports) according to the top level signal names in the project
 ###
-### Configured for: top_fighter (Phase 1 — Clock, Reset, 16-bit RGB565 VGA)
+### Configured for: top_fighter (Phase 2 — Clock, Reset, VGA, PS/2 Keyboard, Buttons)
 
 # Clock Signal (NOTE: DSDB rev. C onboard oscillator on L18 is 125 MHz — Sch=sysclk_125mhz)
 set_property -dict { PACKAGE_PIN L18   IOSTANDARD LVCMOS33 } [get_ports { clk_100mhz }]; #IO_L12P_T1_MRCC_34 Sch=sysclk_125mhz
@@ -21,11 +21,11 @@ create_clock -add -name sys_clk_pin -period 8.000 -waveform {0.000 4.000} [get_p
 # set_property -dict { PACKAGE_PIN V8    IOSTANDARD LVCMOS33 } [get_ports { led[7] }]; #IO_L2P_T0_13 Sch=led[7]
 
 
-# Buttons
-# set_property -dict { PACKAGE_PIN U12   IOSTANDARD LVCMOS33 } [get_ports { btn[0] }]; #IO_L5P_T0_13 Sch=btn[0]
-# set_property -dict { PACKAGE_PIN V12   IOSTANDARD LVCMOS33 } [get_ports { btn[1] }]; #IO_L4P_T0_13 Sch=btn[1]
-# set_property -dict { PACKAGE_PIN U7    IOSTANDARD LVCMOS33 } [get_ports { btn[2] }]; #IO_25_13 Sch=btn[2]
-# set_property -dict { PACKAGE_PIN Y6    IOSTANDARD LVCMOS33 } [get_ports { btn[3] }]; #IO_L13P_T2_MRCC_13 Sch=btn[3]
+# Buttons (Active for Phase 2 — onboard P1 movement fallback: L, R, Jump, Crouch)
+set_property -dict { PACKAGE_PIN U12   IOSTANDARD LVCMOS33 } [get_ports { btn[0] }]; #IO_L5P_T0_13 Sch=btn[0]
+set_property -dict { PACKAGE_PIN V12   IOSTANDARD LVCMOS33 } [get_ports { btn[1] }]; #IO_L4P_T0_13 Sch=btn[1]
+set_property -dict { PACKAGE_PIN U7    IOSTANDARD LVCMOS33 } [get_ports { btn[2] }]; #IO_25_13 Sch=btn[2]
+set_property -dict { PACKAGE_PIN Y6    IOSTANDARD LVCMOS33 } [get_ports { btn[3] }]; #IO_L13P_T2_MRCC_13 Sch=btn[3]
 
 
 # Switches (sw[0] mapped to active-low rst_n: switch UP = run, DOWN = reset)
@@ -97,10 +97,10 @@ set_property -dict { PACKAGE_PIN H22   IOSTANDARD LVCMOS33 } [get_ports { vsync 
 # set_property -dict { PACKAGE_PIN N17   IOSTANDARD LVCMOS33 } [get_ports { ac_sda    }]; #IO_L5P_T0_34 Sch=ac_sda
 
 
-# HID Port
-# set_property -dict { PACKAGE_PIN Y11   IOSTANDARD LVCMOS33 } [get_ports { ps2_clk[0]  }]; #IO_L10P_T1_13 Sch=ps2_clk[0]
+# HID Port (Active for Phase 2 — USB-HID PS/2 Keyboard channel 0)
+set_property -dict { PACKAGE_PIN Y11   IOSTANDARD LVCMOS33 } [get_ports { ps2_clk  }]; #IO_L10P_T1_13 Sch=ps2_clk[0]
 # set_property -dict { PACKAGE_PIN U11   IOSTANDARD LVCMOS33 } [get_ports { ps2_clk[1]  }]; #IO_L5N_T0_13 Sch=ps2_clk[1]
-# set_property -dict { PACKAGE_PIN R7    IOSTANDARD LVCMOS33 } [get_ports { ps2_data[0] }]; #IO_0_13 Sch=ps2_data[0]
+set_property -dict { PACKAGE_PIN R7    IOSTANDARD LVCMOS33 } [get_ports { ps2_data }]; #IO_0_13 Sch=ps2_data[0]
 # set_property -dict { PACKAGE_PIN Y21   IOSTANDARD LVCMOS33 } [get_ports { ps2_data[1] }]; #IO_L9N_T1_DQS_33 Sch=ps2_data[1]
 
 

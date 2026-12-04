@@ -3,13 +3,95 @@
 #include <SDL.h>
 #include <cstdint>
 #include <iostream>
-
+#include <queue>
 
 static constexpr int H_RES = 640;
 static constexpr int V_RES = 480;
 static constexpr int H_BACK_PORCH = 48;
 static constexpr int V_BACK_PORCH = 33;
 static constexpr int CLK_PER_PIXEL = 5; // 125 MHz / 25 MHz = 5
+
+// Bit-accurate PS/2 Set-2 serial transmitter for testing ps2_rx + keyboard_decoder
+struct Ps2Tx {
+  static constexpr int HALF_PERIOD = 64; // Enough cycles for 2-FF sync + 4-sample filter
+  std::queue<uint8_t> bytes;
+  bool active = false;
+  uint16_t frame = 0x7FF;
+  int bit_idx = 0;
+  int phase_cnt = 0;
+  bool clk_level = true;
+  bool data_level = true;
+
+  void push_byte(uint8_t b) { bytes.push(b); }
+
+  void push_key(uint8_t scancode, bool extended, bool pressed) {
+    if (extended)
+      push_byte(0xE0);
+    if (!pressed)
+      push_byte(0xF0);
+    push_byte(scancode);
+  }
+
+  void step() {
+    if (!active) {
+      clk_level = true;
+      data_level = true;
+      if (!bytes.empty()) {
+        uint8_t b = bytes.front();
+        bytes.pop();
+        // Odd parity over 8 data bits
+        int ones = 0;
+        for (int i = 0; i < 8; ++i)
+          ones += (b >> i) & 1;
+        uint16_t parity = (ones & 1) ? 0u : 1u;
+        // 11-bit frame: [0]=start(0), [8:1]=data, [9]=parity, [10]=stop(1)
+        frame = (1u << 10) | (parity << 9) | (static_cast<uint16_t>(b) << 1);
+        bit_idx = 0;
+        phase_cnt = 0;
+        active = true;
+      }
+      return;
+    }
+
+    // Set data while clock is HIGH, then pull clock LOW for ps2_rx falling-edge sample
+    if (phase_cnt == 0) {
+      clk_level = true;
+      data_level = (frame >> bit_idx) & 1u;
+    } else if (phase_cnt == HALF_PERIOD) {
+      clk_level = false;
+    }
+
+    phase_cnt++;
+    if (phase_cnt >= HALF_PERIOD * 2) {
+      phase_cnt = 0;
+      bit_idx++;
+      if (bit_idx >= 11) {
+        active = false;
+        clk_level = true;
+        data_level = true;
+      }
+    }
+  }
+};
+
+static bool map_sdl_key(SDL_Keycode sym, uint8_t &code, bool &extended) {
+  extended = false;
+  switch (sym) {
+  // Player 1: WASD + F
+  case SDLK_a: code = 0x1C; return true;
+  case SDLK_d: code = 0x23; return true;
+  case SDLK_w: code = 0x1D; return true;
+  case SDLK_s: code = 0x1B; return true;
+  case SDLK_f: code = 0x2B; return true;
+  // Player 2: Arrow keys + J
+  case SDLK_LEFT:  code = 0x6B; extended = true; return true;
+  case SDLK_RIGHT: code = 0x74; extended = true; return true;
+  case SDLK_UP:    code = 0x75; extended = true; return true;
+  case SDLK_DOWN:  code = 0x72; extended = true; return true;
+  case SDLK_j:     code = 0x3B; return true;
+  default: return false;
+  }
+}
 
 int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
@@ -20,7 +102,7 @@ int main(int argc, char **argv) {
   }
 
   SDL_Window *window = SDL_CreateWindow(
-      "NI DSDB FPGA - 640x480 VGA Simulator", SDL_WINDOWPOS_CENTERED,
+      "NI DSDB FPGA Fighter - P1: WASD | P2: Arrows", SDL_WINDOWPOS_CENTERED,
       SDL_WINDOWPOS_CENTERED, H_RES, V_RES, SDL_WINDOW_SHOWN);
   SDL_Renderer *renderer =
       SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
@@ -30,8 +112,16 @@ int main(int argc, char **argv) {
 
   uint32_t framebuffer[H_RES * V_RES] = {0};
   Vtop_fighter *top = new Vtop_fighter;
+  Ps2Tx ps2;
+
+  top->ps2_clk = 1;
+  top->ps2_data = 1;
+  top->btn = 0;
 
   auto tick = [&]() {
+    ps2.step();
+    top->ps2_clk = ps2.clk_level ? 1 : 0;
+    top->ps2_data = ps2.data_level ? 1 : 0;
     top->clk_100mhz = 0;
     top->eval();
     top->clk_100mhz = 1;
@@ -57,12 +147,20 @@ int main(int argc, char **argv) {
         quit = true;
       if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE)
         quit = true;
+      if ((e.type == SDL_KEYDOWN && e.key.repeat == 0) ||
+          e.type == SDL_KEYUP) {
+        uint8_t code = 0;
+        bool ext = false;
+        if (map_sdl_key(e.key.keysym.sym, code, ext)) {
+          ps2.push_key(code, ext, e.type == SDL_KEYDOWN);
+        }
+      }
     }
 
     // Run simulation until one complete frame finishes (or safety limit hits)
     bool frame_done = false;
     int safety_ticks = 0;
-    while (!frame_done && safety_ticks < 2000000) {
+    while (!frame_done && safety_ticks < 2500000) {
       tick();
       safety_ticks++;
 

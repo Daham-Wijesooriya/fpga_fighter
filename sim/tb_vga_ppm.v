@@ -21,6 +21,9 @@ module tb_vga_ppm;
 
     reg        clk_100mhz;
     reg        rst_n;
+    reg        ps2_clk;
+    reg        ps2_data;
+    reg  [3:0] btn;
     wire [4:0] vga_r;
     wire [5:0] vga_g;
     wire [4:0] vga_b;
@@ -33,6 +36,9 @@ module tb_vga_ppm;
     top_fighter dut (
         .clk_100mhz (clk_100mhz),
         .rst_n      (rst_n),
+        .ps2_clk    (ps2_clk),
+        .ps2_data   (ps2_data),
+        .btn        (btn),
         .vga_r      (vga_r),
         .vga_g      (vga_g),
         .vga_b      (vga_b),
@@ -52,9 +58,12 @@ module tb_vga_ppm;
     // Reset Sequence
     // -------------------------------------------------------------------------
     initial begin
-        rst_n = 1'b0;
+        rst_n    = 1'b0;
+        ps2_clk  = 1'b1;
+        ps2_data = 1'b1;
+        btn      = 4'd0;
         #32;
-        rst_n = 1'b1;
+        rst_n    = 1'b1;
     end
 
     // -------------------------------------------------------------------------
