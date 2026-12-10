@@ -15,7 +15,9 @@
 
 `timescale 1ns / 1ps
 
-module top_fighter (
+module top_fighter #(
+    parameter SPRITE_MEM_FILE = "fighter_sprites.mem"
+) (
     input  wire       clk_100mhz, // Connected to NI DSDB L18 (125 MHz oscillator)
     input  wire       rst_n,      // Active-low reset (sw[0])
     input  wire       ps2_clk,    // USB-HID PS/2 clock (Y11)
@@ -330,7 +332,7 @@ module top_fighter (
         .round_reset (round_reset)
     );
 
-    // 60 Hz frame counter for visual flash effects (hitstun strobe, super glow)
+    // 60 Hz frame counter for visual flash & sprite animation timing
     reg [4:0] flash_cnt;
     always @(posedge clk_100mhz or negedge rst_n) begin
         if (!rst_n)          flash_cnt <= 5'd0;
@@ -363,47 +365,67 @@ module top_fighter (
     );
 
     // -------------------------------------------------------------------------
-    // Layer 2: Dynamic White-Box Fighters, Hitboxes, Block Shields & States
+    // Layer 2: Phase 4 BRAM Pixel-Art Sprites, Attack Effects & Block Shields
     // -------------------------------------------------------------------------
-    localparam [15:0] COL_P1_BODY    = 16'h129F; // Solid arcade blue
-    localparam [15:0] COL_P2_BODY    = 16'hD8E3; // Solid arcade red
-    localparam [15:0] COL_P1_KO      = 16'h08C9; // Darkened KO blue
-    localparam [15:0] COL_P2_KO      = 16'h6041; // Darkened KO red
-    localparam [15:0] COL_HURTBOX    = 16'h07FF; // Cyan hurtbox outline
-    localparam [15:0] COL_VISOR      = 16'hFFFF; // White facing indicator
-    localparam [15:0] COL_HIT_FLASH  = 16'hFFE0; // Bright yellow-white hitstun flash
-    localparam [15:0] COL_ATK_FILL   = 16'hFA00; // Arcade orange-red hitbox fill
-    localparam [15:0] COL_ATK_EDGE   = 16'hFFE0; // Yellow hitbox border
+    localparam [15:0] COL_ATK_FILL   = 16'hFA00; // Arcade orange-red strike energy
+    localparam [15:0] COL_ATK_EDGE   = 16'hFFE0; // Yellow strike rim
     localparam [15:0] COL_SUP_FILL   = 16'hFFE0; // Blazing gold super beam fill
-    localparam [15:0] COL_SUP_EDGE   = 16'hFFFF; // White super beam border
+    localparam [15:0] COL_SUP_EDGE   = 16'hFFFF; // White super beam rim
     localparam [15:0] COL_SHIELD_OUT = 16'hFFFF; // White block shield rim
     localparam [15:0] COL_SHIELD_IN  = 16'h07FF; // Cyan block shield core
 
-    // Fighter 1 geometry
-    wire in_p1 = (pixel_x >= p1_x)  && (pixel_x < p1_x1) &&
-                 (pixel_y >= p1_y0) && (pixel_y < p1_y1);
-    wire in_p1_outline = in_p1 && (
-        (pixel_x < (p1_x  + 10'd2)) || (pixel_x >= (p1_x1 - 10'd2)) ||
-        (pixel_y < (p1_y0 + 10'd2)) || (pixel_y >= (p1_y1 - 10'd2))
-    );
-    wire [9:0] p1_visor_x0 = p1_facing ? (p1_x + 10'd38) : (p1_x + 10'd8);
-    wire in_p1_visor = in_p1 && (p1_state != ST_KO) &&
-        (pixel_x >= p1_visor_x0) && (pixel_x < (p1_visor_x0 + 10'd18)) &&
-        (pixel_y >= (p1_y0 + 10'd14)) && (pixel_y < (p1_y0 + 10'd22));
+    wire [13:0] p1_rom_addr, p2_rom_addr;
+    wire [3:0]  p1_rom_pix,  p2_rom_pix;
 
-    // Fighter 2 geometry
-    wire in_p2 = (pixel_x >= p2_x)  && (pixel_x < p2_x1) &&
-                 (pixel_y >= p2_y0) && (pixel_y < p2_y1);
-    wire in_p2_outline = in_p2 && (
-        (pixel_x < (p2_x  + 10'd2)) || (pixel_x >= (p2_x1 - 10'd2)) ||
-        (pixel_y < (p2_y0 + 10'd2)) || (pixel_y >= (p2_y1 - 10'd2))
+    // Shared Dual-Port BRAM Sprite ROM (clocked at 125 MHz -> settled before pix_ce)
+    sprite_rom #(
+        .MEM_FILE (SPRITE_MEM_FILE)
+    ) u_sprite_rom (
+        .clk    (clk_100mhz),
+        .addr_a (p1_rom_addr),
+        .dout_a (p1_rom_pix),
+        .addr_b (p2_rom_addr),
+        .dout_b (p2_rom_pix)
     );
-    wire [9:0] p2_visor_x0 = p2_facing ? (p2_x + 10'd38) : (p2_x + 10'd8);
-    wire in_p2_visor = in_p2 && (p2_state != ST_KO) &&
-        (pixel_x >= p2_visor_x0) && (pixel_x < (p2_visor_x0 + 10'd18)) &&
-        (pixel_y >= (p2_y0 + 10'd14)) && (pixel_y < (p2_y0 + 10'd22));
 
-    // Active attack hitbox overlays
+    wire        p1_spr_active, p2_spr_active;
+    wire [15:0] p1_spr_rgb,    p2_spr_rgb;
+
+    sprite_renderer #(
+        .IS_P2 (0)
+    ) u_p1_sprite (
+        .pixel_x       (pixel_x),
+        .pixel_y       (pixel_y),
+        .fighter_x     (p1_x),
+        .fighter_y_bot (p1_y_bot),
+        .facing_right  (p1_facing),
+        .state         (p1_state),
+        .anim_cnt      (flash_cnt),
+        .hit_flash     (hit_flash),
+        .rom_addr      (p1_rom_addr),
+        .rom_pix       (p1_rom_pix),
+        .sprite_active (p1_spr_active),
+        .sprite_rgb    (p1_spr_rgb)
+    );
+
+    sprite_renderer #(
+        .IS_P2 (1)
+    ) u_p2_sprite (
+        .pixel_x       (pixel_x),
+        .pixel_y       (pixel_y),
+        .fighter_x     (p2_x),
+        .fighter_y_bot (p2_y_bot),
+        .facing_right  (p2_facing),
+        .state         (p2_state),
+        .anim_cnt      (flash_cnt),
+        .hit_flash     (hit_flash),
+        .rom_addr      (p2_rom_addr),
+        .rom_pix       (p2_rom_pix),
+        .sprite_active (p2_spr_active),
+        .sprite_rgb    (p2_spr_rgb)
+    );
+
+    // Active attack energy hitbox overlays
     wire in_p1_atk = p1_atk_vis &&
                      (pixel_x >= p1_atk_x0) && (pixel_x < p1_atk_x1) &&
                      (pixel_y >= p1_atk_y0) && (pixel_y < p1_atk_y1);
@@ -502,36 +524,10 @@ module top_fighter (
             comp_rgb = in_p1_sh_edge ? COL_SHIELD_OUT : COL_SHIELD_IN;
         end else if (in_p2_shield) begin
             comp_rgb = in_p2_sh_edge ? COL_SHIELD_OUT : COL_SHIELD_IN;
-        end else if (in_p1) begin
-            if (in_p1_outline) begin
-                comp_rgb = (p1_state == ST_ATTACK)  ? COL_ATK_EDGE :
-                           (p1_state == ST_HITSTUN) ? COL_ATK_FILL :
-                           (p1_state == ST_BLOCK)   ? COL_SHIELD_OUT :
-                                                      COL_HURTBOX;
-            end else if (in_p1_visor) begin
-                comp_rgb = COL_VISOR;
-            end else if ((p1_state == ST_HITSTUN) && hit_flash) begin
-                comp_rgb = COL_HIT_FLASH;
-            end else if (p1_state == ST_KO) begin
-                comp_rgb = COL_P1_KO;
-            end else begin
-                comp_rgb = COL_P1_BODY;
-            end
-        end else if (in_p2) begin
-            if (in_p2_outline) begin
-                comp_rgb = (p2_state == ST_ATTACK)  ? COL_ATK_EDGE :
-                           (p2_state == ST_HITSTUN) ? COL_ATK_FILL :
-                           (p2_state == ST_BLOCK)   ? COL_SHIELD_OUT :
-                                                      COL_HURTBOX;
-            end else if (in_p2_visor) begin
-                comp_rgb = COL_VISOR;
-            end else if ((p2_state == ST_HITSTUN) && hit_flash) begin
-                comp_rgb = COL_HIT_FLASH;
-            end else if (p2_state == ST_KO) begin
-                comp_rgb = COL_P2_KO;
-            end else begin
-                comp_rgb = COL_P2_BODY;
-            end
+        end else if (p1_spr_active) begin
+            comp_rgb = p1_spr_rgb;
+        end else if (p2_spr_active) begin
+            comp_rgb = p2_spr_rgb;
         end else begin
             comp_rgb = bg_rgb;
         end

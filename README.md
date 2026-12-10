@@ -101,4 +101,4 @@ Use `constraints/DSDB_Master.xdc` with `top_fighter` as the top module:
 - [x] **Phase 1:** VGA 640×480 @ 60 Hz sync, arcade HUD, placeholder fighters, dusk sky/floor compositor, and PC verification (Vivado `xsim` PPM + Verilator/SDL2 live window)
 - [x] **Phase 2:** 125 MHz → 25 MHz hardware clocking, 2-player input (PS/2 keyboard + onboard buttons), movement, jumping, gravity, crouching, stage boundaries, and live 60 Hz round timer on `frame_tick`
 - [x] **Phase 3:** Fighter FSM (idle, walk, jump, crouch, attack, hitstun, block, KO), active hitboxes vs. hurtboxes, HP & super-meter logic, round timer, and KO/victory states
-- [ ] **Phase 4:** BRAM pixel-art sprite ROMs (`.mem`), horizontal flipping, animation frames, and optional audio effects
+- [x] **Phase 4:** BRAM pixel-art sprite ROMs (`.mem`), horizontal flipping, and animation frames
