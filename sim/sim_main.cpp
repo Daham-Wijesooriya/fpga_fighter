@@ -77,18 +77,26 @@ struct Ps2Tx {
 static bool map_sdl_key(SDL_Keycode sym, uint8_t &code, bool &extended) {
   extended = false;
   switch (sym) {
-  // Player 1: WASD + F
+  // Player 1: WASD + F (attack) + G (super)
   case SDLK_a: code = 0x1C; return true;
   case SDLK_d: code = 0x23; return true;
   case SDLK_w: code = 0x1D; return true;
   case SDLK_s: code = 0x1B; return true;
   case SDLK_f: code = 0x2B; return true;
-  // Player 2: Arrow keys + J
+  case SDLK_g: code = 0x34; return true;
+  // Player 2: Arrow keys + Numpad 1/0 (or J/K fallback)
   case SDLK_LEFT:  code = 0x6B; extended = true; return true;
   case SDLK_RIGHT: code = 0x74; extended = true; return true;
   case SDLK_UP:    code = 0x75; extended = true; return true;
   case SDLK_DOWN:  code = 0x72; extended = true; return true;
+  case SDLK_KP_1:  code = 0x69; return true;
+  case SDLK_KP_0:  code = 0x70; return true;
   case SDLK_j:     code = 0x3B; return true;
+  case SDLK_k:     code = 0x42; return true;
+  // Rematch: Space / Enter
+  case SDLK_SPACE:    code = 0x29; return true;
+  case SDLK_RETURN:   code = 0x5A; return true;
+  case SDLK_KP_ENTER: code = 0x5A; extended = true; return true;
   default: return false;
   }
 }
@@ -102,8 +110,9 @@ int main(int argc, char **argv) {
   }
 
   SDL_Window *window = SDL_CreateWindow(
-      "NI DSDB FPGA Fighter - P1: WASD | P2: Arrows", SDL_WINDOWPOS_CENTERED,
-      SDL_WINDOWPOS_CENTERED, H_RES, V_RES, SDL_WINDOW_SHOWN);
+      "NI DSDB FPGA Fighter - P1: WASD+F/G | P2: Arrows+Num1/Num0",
+      SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, H_RES, V_RES,
+      SDL_WINDOW_SHOWN);
   SDL_Renderer *renderer =
       SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
   SDL_Texture *texture =

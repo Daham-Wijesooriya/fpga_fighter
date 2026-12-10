@@ -43,23 +43,24 @@ module ps2_rx (
     end
 
     // -------------------------------------------------------------------------
-    // Glitch filter on ps2_clk (requires 4 consecutive identical samples)
+    // Glitch filter on ps2_clk (requires 16 consecutive identical samples =
+    // 128 ns at 125 MHz to reject open-drain ringing on hardware PS/2 lines)
     // -------------------------------------------------------------------------
-    reg [3:0] clk_filter;
-    reg       clk_clean;
-    reg       clk_clean_d1;
+    reg [15:0] clk_filter;
+    reg        clk_clean;
+    reg        clk_clean_d1;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            clk_filter   <= 4'b1111;
+            clk_filter   <= 16'hFFFF;
             clk_clean    <= 1'b1;
             clk_clean_d1 <= 1'b1;
         end else begin
-            clk_filter   <= {clk_filter[2:0], clk_sync[1]};
+            clk_filter   <= {clk_filter[14:0], clk_sync[1]};
             clk_clean_d1 <= clk_clean;
-            if (clk_filter == 4'b1111) begin
+            if (clk_filter == 16'hFFFF) begin
                 clk_clean <= 1'b1;
-            end else if (clk_filter == 4'b0000) begin
+            end else if (clk_filter == 16'h0000) begin
                 clk_clean <= 1'b0;
             end
         end

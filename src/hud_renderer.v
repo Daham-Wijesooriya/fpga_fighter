@@ -18,7 +18,13 @@ module hud_renderer (
     input  wire [9:0]  pixel_y,
     input  wire [7:0]  p1_hp,      // 0..100
     input  wire [7:0]  p2_hp,      // 0..100
+    input  wire [7:0]  p1_super,   // 0..100
+    input  wire [7:0]  p2_super,   // 0..100
     input  wire [6:0]  timer_sec,  // 0..99
+    input  wire        round_over, // 1 = show KO / TIME OVER banner
+    input  wire        is_timeout, // 1 = TIME OVER, 0 = K.O.
+    input  wire [1:0]  winner,     // 0 = DRAW, 1 = P1 WIN, 2 = P2 WIN
+    input  wire        flash_bit,  // ~4 Hz blink bit for full super & banner
     output reg         hud_active,
     output reg  [15:0] hud_rgb
 );
@@ -32,8 +38,13 @@ module hud_renderer (
     localparam [15:0] COL_TIMER_BG   = 16'h1084; // Dark navy timer box
     localparam [15:0] COL_TIMER_DIG  = 16'hFEA0; // Bright gold timer digits
     localparam [15:0] COL_SUPER_FILL = 16'h05FF; // Arcade cyan-blue super meter
+    localparam [15:0] COL_SUPER_MAX  = 16'hFFE0; // Glowing gold when super == 100
     localparam [15:0] COL_SUPER_BG   = 16'h18E3; // Empty super meter background
     localparam [15:0] COL_SUPER_TICK = 16'h4A69; // Subtle meter segment divider
+    localparam [15:0] COL_BANNER_BG  = 16'h1063; // Deep indigo KO banner fill
+    localparam [15:0] COL_BANNER_KO  = 16'hF800; // Arcade red KO title
+    localparam [15:0] COL_P1_TAG     = 16'h34DF; // Bright blue P1 win accent
+    localparam [15:0] COL_P2_TAG     = 16'hF9C7; // Bright red P2 win accent
 
     // -------------------------------------------------------------------------
     // HUD Layout Coordinates (640x480)
@@ -88,9 +99,250 @@ module hud_renderer (
     localparam [9:0] P2_SUP_IN_X0  = 10'd438;
     localparam [9:0] P2_SUP_IN_X1  = 10'd598;
 
-    // Phase 1 static placeholder super-meter fill widths (out of 160px)
-    localparam [9:0] P1_SUP_FILL_W = 10'd112;
-    localparam [9:0] P2_SUP_FILL_W = 10'd80;
+    // Live Super-Meter Fill Widths (0..100 scaled to 0..160 px via 1.625x clamp)
+    wire [7:0] p1_sup_clamped = (p1_super > 8'd100) ? 8'd100 : p1_super;
+    wire [7:0] p2_sup_clamped = (p2_super > 8'd100) ? 8'd100 : p2_super;
+    wire [9:0] p1_sup_raw     = {2'd0, p1_sup_clamped} + {3'd0, p1_sup_clamped[7:1]} + {5'd0, p1_sup_clamped[7:3]};
+    wire [9:0] p2_sup_raw     = {2'd0, p2_sup_clamped} + {3'd0, p2_sup_clamped[7:1]} + {5'd0, p2_sup_clamped[7:3]};
+    wire [9:0] p1_sup_fill_w  = (p1_sup_raw > 10'd160) ? 10'd160 : p1_sup_raw;
+    wire [9:0] p2_sup_fill_w  = (p2_sup_raw > 10'd160) ? 10'd160 : p2_sup_raw;
+    wire       p1_sup_ready   = (p1_sup_clamped >= 8'd100);
+    wire       p2_sup_ready   = (p2_sup_clamped >= 8'd100);
+
+    // -------------------------------------------------------------------------
+    // Center KO / Victory Banner (x in [188..451], y in [156..243])
+    // -------------------------------------------------------------------------
+    localparam [9:0] BAN_OUT_X0 = 10'd188;
+    localparam [9:0] BAN_OUT_X1 = 10'd452;
+    localparam [9:0] BAN_OUT_Y0 = 10'd156;
+    localparam [9:0] BAN_OUT_Y1 = 10'd244;
+    localparam [9:0] BAN_IN_X0  = 10'd192;
+    localparam [9:0] BAN_IN_X1  = 10'd448;
+    localparam [9:0] BAN_IN_Y0  = 10'd160;
+    localparam [9:0] BAN_IN_Y1  = 10'd240;
+
+    // 5x7 Block Font Bitmap Lookup (returns 5-bit row, MSB = left pixel)
+    function [4:0] font5x7_row;
+        input [4:0] ch;
+        input [2:0] row;
+        begin
+            case (ch)
+                5'd1: begin // 'K'
+                    case (row)
+                        3'd0, 3'd6: font5x7_row = 5'b10001;
+                        3'd1, 3'd5: font5x7_row = 5'b10010;
+                        3'd2, 3'd4: font5x7_row = 5'b10100;
+                        3'd3:       font5x7_row = 5'b11000;
+                        default:    font5x7_row = 5'b00000;
+                    endcase
+                end
+                5'd2: begin // 'O'
+                    case (row)
+                        3'd0, 3'd6: font5x7_row = 5'b01110;
+                        default:    font5x7_row = 5'b10001;
+                    endcase
+                end
+                5'd3: begin // 'T'
+                    case (row)
+                        3'd0:    font5x7_row = 5'b11111;
+                        default: font5x7_row = 5'b00100;
+                    endcase
+                end
+                5'd4: begin // 'I'
+                    case (row)
+                        3'd0, 3'd6: font5x7_row = 5'b11111;
+                        default:    font5x7_row = 5'b00100;
+                    endcase
+                end
+                5'd5: begin // 'M'
+                    case (row)
+                        3'd0:    font5x7_row = 5'b10001;
+                        3'd1:    font5x7_row = 5'b11011;
+                        3'd2:    font5x7_row = 5'b10101;
+                        default: font5x7_row = 5'b10001;
+                    endcase
+                end
+                5'd6: begin // 'E'
+                    case (row)
+                        3'd0, 3'd6: font5x7_row = 5'b11111;
+                        3'd3:       font5x7_row = 5'b11110;
+                        default:    font5x7_row = 5'b10000;
+                    endcase
+                end
+                5'd7: begin // 'P'
+                    case (row)
+                        3'd0, 3'd3: font5x7_row = 5'b11110;
+                        3'd1, 3'd2: font5x7_row = 5'b10001;
+                        default:    font5x7_row = 5'b10000;
+                    endcase
+                end
+                5'd8: begin // '1'
+                    case (row)
+                        3'd0:    font5x7_row = 5'b00100;
+                        3'd1:    font5x7_row = 5'b01100;
+                        3'd6:    font5x7_row = 5'b11111;
+                        default: font5x7_row = 5'b00100;
+                    endcase
+                end
+                5'd9: begin // '2'
+                    case (row)
+                        3'd0:    font5x7_row = 5'b01110;
+                        3'd1:    font5x7_row = 5'b10001;
+                        3'd2:    font5x7_row = 5'b00010;
+                        3'd3:    font5x7_row = 5'b00100;
+                        3'd4:    font5x7_row = 5'b01000;
+                        3'd5:    font5x7_row = 5'b10000;
+                        3'd6:    font5x7_row = 5'b11111;
+                        default: font5x7_row = 5'b00000;
+                    endcase
+                end
+                5'd10: begin // 'W'
+                    case (row)
+                        3'd4:    font5x7_row = 5'b10101;
+                        3'd5:    font5x7_row = 5'b11011;
+                        3'd6:    font5x7_row = 5'b10001;
+                        default: font5x7_row = 5'b10001;
+                    endcase
+                end
+                5'd11: begin // 'N'
+                    case (row)
+                        3'd0, 3'd6: font5x7_row = 5'b10001;
+                        3'd1:       font5x7_row = 5'b11001;
+                        3'd2:       font5x7_row = 5'b10101;
+                        3'd3:       font5x7_row = 5'b10011;
+                        default:    font5x7_row = 5'b10001;
+                    endcase
+                end
+                5'd12: begin // 'S'
+                    case (row)
+                        3'd0, 3'd3, 3'd6: font5x7_row = 5'b01110;
+                        3'd1, 3'd2:       font5x7_row = 5'b10000;
+                        default:          font5x7_row = 5'b00001;
+                    endcase
+                end
+                5'd13: begin // 'D'
+                    case (row)
+                        3'd0, 3'd6: font5x7_row = 5'b11110;
+                        default:    font5x7_row = 5'b10001;
+                    endcase
+                end
+                5'd14: begin // 'R'
+                    case (row)
+                        3'd0, 3'd3: font5x7_row = 5'b11110;
+                        3'd1, 3'd2: font5x7_row = 5'b10001;
+                        3'd4:       font5x7_row = 5'b10100;
+                        3'd5:       font5x7_row = 5'b10010;
+                        3'd6:       font5x7_row = 5'b10001;
+                        default:    font5x7_row = 5'b00000;
+                    endcase
+                end
+                5'd15: begin // 'A'
+                    case (row)
+                        3'd0:    font5x7_row = 5'b01110;
+                        3'd3:    font5x7_row = 5'b11111;
+                        default: font5x7_row = 5'b10001;
+                    endcase
+                end
+                default: font5x7_row = 5'b00000; // Space
+            endcase
+        end
+    endfunction
+
+    // Banner text geometry: 8-char grid, 4x4 scaled pixels per font dot
+    // Each character cell = 24 px wide (5*4=20 glyph + 4 gap), 28 px tall (7*4)
+    // Top line:    y in [168..195], x in [224..415] (8 cells * 24 = 192 px, centered)
+    // Bottom line: y in [204..231], x in [224..415]
+    wire in_ban_out = round_over &&
+                      (pixel_x >= BAN_OUT_X0) && (pixel_x < BAN_OUT_X1) &&
+                      (pixel_y >= BAN_OUT_Y0) && (pixel_y < BAN_OUT_Y1);
+    wire in_ban_in  = round_over &&
+                      (pixel_x >= BAN_IN_X0)  && (pixel_x < BAN_IN_X1) &&
+                      (pixel_y >= BAN_IN_Y0)  && (pixel_y < BAN_IN_Y1);
+
+    wire in_ban_row0 = in_ban_in && (pixel_x >= 10'd224) && (pixel_x < 10'd416) &&
+                       (pixel_y >= 10'd168) && (pixel_y < 10'd196);
+    wire in_ban_row1 = in_ban_in && (pixel_x >= 10'd224) && (pixel_x < 10'd416) &&
+                       (pixel_y >= 10'd204) && (pixel_y < 10'd232);
+
+    wire [9:0] ban_dx = pixel_x - 10'd224; // 0..191
+    wire [9:0] ban_dy = in_ban_row0 ? (pixel_y - 10'd168) : (pixel_y - 10'd204);
+
+    // Divide ban_dx by 24 without a divider
+    reg [2:0] ban_cell;
+    reg [9:0] ban_cx;
+    always @(*) begin
+        if      (ban_dx < 10'd24)  begin ban_cell = 3'd0; ban_cx = ban_dx;          end
+        else if (ban_dx < 10'd48)  begin ban_cell = 3'd1; ban_cx = ban_dx - 10'd24; end
+        else if (ban_dx < 10'd72)  begin ban_cell = 3'd2; ban_cx = ban_dx - 10'd48; end
+        else if (ban_dx < 10'd96)  begin ban_cell = 3'd3; ban_cx = ban_dx - 10'd72; end
+        else if (ban_dx < 10'd120) begin ban_cell = 3'd4; ban_cx = ban_dx - 10'd96; end
+        else if (ban_dx < 10'd144) begin ban_cell = 3'd5; ban_cx = ban_dx - 10'd120; end
+        else if (ban_dx < 10'd168) begin ban_cell = 3'd6; ban_cx = ban_dx - 10'd144; end
+        else                       begin ban_cell = 3'd7; ban_cx = ban_dx - 10'd168; end
+    end
+
+    reg [4:0] ban_ch;
+    always @(*) begin
+        ban_ch = 5'd0;
+        if (in_ban_row0) begin
+            if (is_timeout) begin
+                // "  TIME  "
+                case (ban_cell)
+                    3'd2: ban_ch = 5'd3; // T
+                    3'd3: ban_ch = 5'd4; // I
+                    3'd4: ban_ch = 5'd5; // M
+                    3'd5: ban_ch = 5'd6; // E
+                    default: ban_ch = 5'd0;
+                endcase
+            end else begin
+                // "   KO   "
+                case (ban_cell)
+                    3'd3: ban_ch = 5'd1; // K
+                    3'd4: ban_ch = 5'd2; // O
+                    default: ban_ch = 5'd0;
+                endcase
+            end
+        end else if (in_ban_row1) begin
+            if (winner == 2'd1) begin
+                // "P1 WINS "
+                case (ban_cell)
+                    3'd0: ban_ch = 5'd7;  // P
+                    3'd1: ban_ch = 5'd8;  // 1
+                    3'd3: ban_ch = 5'd10; // W
+                    3'd4: ban_ch = 5'd4;  // I
+                    3'd5: ban_ch = 5'd11; // N
+                    3'd6: ban_ch = 5'd12; // S
+                    default: ban_ch = 5'd0;
+                endcase
+            end else if (winner == 2'd2) begin
+                // "P2 WINS "
+                case (ban_cell)
+                    3'd0: ban_ch = 5'd7;  // P
+                    3'd1: ban_ch = 5'd9;  // 2
+                    3'd3: ban_ch = 5'd10; // W
+                    3'd4: ban_ch = 5'd4;  // I
+                    3'd5: ban_ch = 5'd11; // N
+                    3'd6: ban_ch = 5'd12; // S
+                    default: ban_ch = 5'd0;
+                endcase
+            end else begin
+                // "  DRAW  "
+                case (ban_cell)
+                    3'd2: ban_ch = 5'd13; // D
+                    3'd3: ban_ch = 5'd14; // R
+                    3'd4: ban_ch = 5'd15; // A
+                    3'd5: ban_ch = 5'd10; // W
+                    default: ban_ch = 5'd0;
+                endcase
+            end
+        end
+    end
+
+    wire [2:0] font_col  = ban_cx[4:2]; // 0..4 (col 5 is 4px gap)
+    wire [2:0] font_row  = ban_dy[4:2]; // 0..6
+    wire [4:0] font_bits = font5x7_row(ban_ch, font_row);
+    wire       ban_px_on = (in_ban_row0 || in_ban_row1) && (font_col < 3'd5) &&
+                           font_bits[3'd4 - font_col];
 
     // -------------------------------------------------------------------------
     // Clamped HP -> pixel width (0..100 scaled by 2 => 0..200 px)
@@ -263,24 +515,38 @@ module hud_renderer (
         end else if (in_p1_sup_out) begin
             hud_active = 1'b1;
             if (!in_p1_sup_in) begin
-                hud_rgb = COL_WHITE;
+                hud_rgb = (p1_sup_ready && flash_bit) ? COL_SUPER_MAX : COL_WHITE;
             end else if ((pixel_x == 10'd82) || (pixel_x == 10'd122) || (pixel_x == 10'd162)) begin
                 hud_rgb = COL_SUPER_TICK;
-            end else if (pixel_x < (P1_SUP_IN_X0 + P1_SUP_FILL_W)) begin
-                hud_rgb = COL_SUPER_FILL;
+            end else if (pixel_x < (P1_SUP_IN_X0 + p1_sup_fill_w)) begin
+                hud_rgb = (p1_sup_ready && flash_bit) ? COL_SUPER_MAX : COL_SUPER_FILL;
             end else begin
                 hud_rgb = COL_SUPER_BG;
             end
         end else if (in_p2_sup_out) begin
             hud_active = 1'b1;
             if (!in_p2_sup_in) begin
-                hud_rgb = COL_WHITE;
+                hud_rgb = (p2_sup_ready && flash_bit) ? COL_SUPER_MAX : COL_WHITE;
             end else if ((pixel_x == 10'd478) || (pixel_x == 10'd518) || (pixel_x == 10'd558)) begin
                 hud_rgb = COL_SUPER_TICK;
-            end else if (pixel_x >= (P2_SUP_IN_X1 - P2_SUP_FILL_W)) begin
-                hud_rgb = COL_SUPER_FILL;
+            end else if (pixel_x >= (P2_SUP_IN_X1 - p2_sup_fill_w)) begin
+                hud_rgb = (p2_sup_ready && flash_bit) ? COL_SUPER_MAX : COL_SUPER_FILL;
             end else begin
                 hud_rgb = COL_SUPER_BG;
+            end
+        end else if (in_ban_out) begin
+            hud_active = 1'b1;
+            if (!in_ban_in) begin
+                hud_rgb = flash_bit ? COL_SUPER_MAX : COL_WHITE;
+            end else if (ban_px_on) begin
+                if (in_ban_row0) begin
+                    hud_rgb = is_timeout ? COL_TIMER_DIG : COL_BANNER_KO;
+                end else begin
+                    hud_rgb = (winner == 2'd1) ? COL_P1_TAG :
+                              (winner == 2'd2) ? COL_P2_TAG : COL_WHITE;
+                end
+            end else begin
+                hud_rgb = COL_BANNER_BG;
             end
         end
     end
