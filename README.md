@@ -29,12 +29,21 @@ fpga_fighter/
 │   ├── hud_renderer.v      # Combinational HUD (HP bars, live super meters, 7-seg timer, 5x7 KO/WIN banner)
 │   └── top_fighter.v       # Top-level 125->25 MHz clock enable, AABB collision & 3-layer VGA compositor
 ├── assets/
-│   ├── generate_sprites.py # Generates 8-frame pixel-art sprite ROM (.mem) and preview sprite sheet
-│   ├── fighter_sprites.mem # 16,384 x 4-bit hex sprite ROM loaded into Xilinx BRAM
+│   ├── generate_sprites.py # Generates 9-frame pixel-art sprite ROM (.mem) and preview sprite sheet
+│   ├── fighter_sprites.mem # 18,432 x 4-bit hex sprite ROM loaded into Xilinx BRAM
 │   └── sprite_sheet_preview.png
+├── docs/
+│   ├── testbenches.md      # Verification summary & Vivado waveforms for all 7 testbenches
+│   └── tb/                 # Captured Vivado xsim waveform screenshots
 ├── sim/
 │   ├── sim_main.cpp        # Real-time Verilator + SDL2 640x480 interactive 2-player VGA simulator
-│   ├── tb_vga_ppm.v        # 1-frame Verilog testbench (exports P3 PPM + blanking & frame_tick checks)
+│   ├── tb_vga_ppm.v        # Full-system 1-frame testbench (exports P3 PPM + blanking check)
+│   ├── tb_vga_sync.v       # Unit testbench for VGA 640x480 @ 60Hz timing & frame_tick
+│   ├── tb_ps2_keyboard.v   # Unit testbench for PS/2 receiver & 2-player scancode decoder
+│   ├── tb_fighter_physics.v# Unit testbench for movement, jump arc, pushbox, knockback & reset
+│   ├── tb_fighter_fsm.v    # Unit testbench for Punch/Kick/Super, block, hitstun & KO FSM
+│   ├── tb_round_manager.v  # Unit testbench for timer, KO/TIME OVER, rematch & auto-reset
+│   ├── tb_sprite_pipeline.v# Unit testbench for BRAM sprite ROM, flip symmetry & KO rotation
 │   ├── ppm_to_png.py       # Converts vga_frame.ppm -> sim/vga_frame.png
 │   └── vga_frame.png       # Latest verified captured 640x480 frame
 ├── constraints/
@@ -70,7 +79,7 @@ fpga_fighter/
 | `fighter_physics` | `src/fighter_physics.v` | 60 Hz movement, jumping with signed gravity, crouching, auto-facing, stage wall clamping, grounded pushbox separation, combat movement lock, decaying knockback, and round reset. |
 | `fighter_fsm` | `src/fighter_fsm.v` | 8-state combat FSM (`IDLE`, `WALK`, `JUMP`, `CROUCH`, `ATTACK`, `BLOCK`, `HITSTUN`, `KO`) with startup/active/recovery frame data, single-hit tracking, hold-back blocking (non-lethal chip), and 0–100 HP & super meters. |
 | `round_manager` | `src/round_manager.v` | 60 Hz → 1 Hz countdown timer (`99 → 00`), KO and TIME OVER detection, winner latching (`P1 WINS` / `P2 WINS` / `DRAW`), 3-second banner hold, and automatic or button-triggered round reset. |
-| `sprite_rom` | `src/sprite_rom.v` | Shared dual-port synchronous Block RAM (`(* rom_style = "block" *)`, ~2× RAMB36E1) storing 8 frames of 32×64 4-bit indexed pixel art (`assets/fighter_sprites.mem`), serving P1 and P2 simultaneously with zero pixel-offset latency. |
+| `sprite_rom` | `src/sprite_rom.v` | Shared dual-port synchronous Block RAM (`(* rom_style = "block" *)`, ~3× RAMB36E1) storing 9 frames of 32×64 4-bit indexed pixel art (`assets/fighter_sprites.mem`), serving P1 and P2 simultaneously with zero pixel-offset latency. |
 | `sprite_renderer` | `src/sprite_renderer.v` | Maps fighter FSM state & animation timer to sprite frames, scales 32×64 → 64×128, handles hardware horizontal flipping (`facing_right`), 90° floor lay-down on KO, hitstun strobe, and dual 16-color RGB565 palettes (P1 Cobalt/Cyan vs. P2 Crimson/Gold). |
 | `hud_renderer` | `src/hud_renderer.v` | Pure combinational RGB565 arcade HUD drawing P1 & P2 health bars, live segmented super meters (pulsing gold at 100%), 2-digit 7-segment timer, and a 5×7 pixel-art center KO / TIME / Winner banner. |
 | `top_fighter` | `src/top_fighter.v` | Divide-by-5 synchronous `pix_ce` (125 MHz → 25.000 MHz), AABB hitbox-vs-hurtbox collision, 3-layer priority compositor (HUD → Attack Effects / Block Shields / BRAM Sprites → Dusk Sky & Tiled Floor), and registered blanked VGA outputs. |
@@ -103,6 +112,9 @@ Press `Esc` or close the window to exit.
    python sim/ppm_to_png.py
    ```
 4. Open `sim/vga_frame.png` to inspect the rendered frame.
+
+### Option 3: Standalone Module Unit Testbenches (`sim/tb_*.v`)
+All 6 unit testbenches (`tb_vga_sync`, `tb_ps2_keyboard`, `tb_fighter_physics`, `tb_fighter_fsm`, `tb_round_manager`, `tb_sprite_pipeline`) and `tb_vga_ppm` are verified passing in Vivado `xsim` with `0` errors. See [docs/testbenches.md](docs/testbenches.md) for the full verification summary and captured waveforms.
 
 ---
 
