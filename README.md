@@ -143,4 +143,4 @@ Use `constraints/DSDB_Master.xdc` with `top_fighter` as the top module:
 - [x] **Phase 4:** BRAM pixel-art sprite ROMs (`.mem`), horizontal flipping, and animation frames (including Kick move)
 - [ ] **Phase 5:** Enhanced graphics & stage art — higher-resolution fighter sprites, detailed parallax background layers (cityscape/dojo silhouettes, animated sky/clouds), and textured stage floor tiles
 - [ ] **Phase 6:** Smoother multi-frame animations — multi-frame startup/follow-through cycles for punch, kick, super, jump, block, hit-sparks, and KO fall animations
-- [ ] **Phase 7:** Expanded combat & game modes — special moves/projectiles, combo counter HUD, Best-of-3 round win markers, character/color select screen, and optional single-player CPU opponent
+- [ ] **Phase 7:** Expanded combat & game modes — special moves/projectiles, combo counter HUD, Best-of-3 round win markers, and character/color select screen
