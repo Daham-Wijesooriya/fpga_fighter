@@ -7,6 +7,8 @@ A 2-player 2D arcade fighting game implemented in **100% pure synthesizable Veri
 - **Display Output:** 640×480 @ 60 Hz VGA, 16-bit RGB565 (`vga_r[4:0]`, `vga_g[5:0]`, `vga_b[4:0]`, `hsync`, `vsync`)
 - **Current Status:** **Phases 1–4 Complete** (VGA sync & HUD, 125 MHz → 25 MHz clocking, PS/2 2-player controls, physics, 8-state combat FSM, hitboxes/blocking/super/KO, and dual-port BRAM pixel-art sprites)
 
+![FPGA Fighter 640x480 VGA Output](sim/vga_frame.png)
+
 ---
 
 ## Project Structure
