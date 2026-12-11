@@ -114,7 +114,7 @@ Press `Esc` or close the window to exit.
 4. Open `sim/vga_frame.png` to inspect the rendered frame.
 
 ### Option 3: Standalone Module Unit Testbenches (`sim/tb_*.v`)
-All 6 unit testbenches (`tb_vga_sync`, `tb_ps2_keyboard`, `tb_fighter_physics`, `tb_fighter_fsm`, `tb_round_manager`, `tb_sprite_pipeline`) and `tb_vga_ppm` are verified passing in Vivado `xsim` with `0` errors. See [docs/testbenches.md](docs/testbenches.md) for the full verification summary and captured waveforms.
+All 6 unit testbenches (`tb_vga_sync`, `tb_ps2_keyboard`, `tb_fighter_physics`, `tb_fighter_fsm`, `tb_round_manager`, `tb_sprite_pipeline`) and `tb_vga_ppm` are verified passing in Vivado `xsim` with `0` errors. See [Docs/testbenches.md](Docs/testbenches.md) for the full verification summary and captured waveforms.
 
 ---
 
