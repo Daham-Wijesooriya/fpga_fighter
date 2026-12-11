@@ -47,8 +47,7 @@ fpga_fighter/
 │   ├── ppm_to_png.py       # Converts vga_frame.ppm -> sim/vga_frame.png
 │   └── vga_frame.png       # Latest verified captured 640x480 frame
 ├── constraints/
-│   ├── DSDB_Master.xdc     # Official NI DSDB rev. C master constraints (active pins enabled)
-│   └── dsdb_fighter.xdc    # Reference template XDC
+│   └── DSDB_Master.xdc     # Official NI DSDB rev. C master constraints (active pins enabled)
 └── README.md
 ```
 
