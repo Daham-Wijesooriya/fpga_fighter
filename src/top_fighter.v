@@ -88,8 +88,8 @@ module top_fighter #(
         .rx_data  (ps2_rx_data)
     );
 
-    wire kb_p1_left, kb_p1_right, kb_p1_jump, kb_p1_crouch, kb_p1_attack, kb_p1_super;
-    wire kb_p2_left, kb_p2_right, kb_p2_jump, kb_p2_crouch, kb_p2_attack, kb_p2_super;
+    wire kb_p1_left, kb_p1_right, kb_p1_jump, kb_p1_crouch, kb_p1_attack, kb_p1_kick, kb_p1_super;
+    wire kb_p2_left, kb_p2_right, kb_p2_jump, kb_p2_crouch, kb_p2_attack, kb_p2_kick, kb_p2_super;
     wire kb_rematch;
 
     keyboard_decoder u_kbd (
@@ -102,12 +102,14 @@ module top_fighter #(
         .p1_jump   (kb_p1_jump),
         .p1_crouch (kb_p1_crouch),
         .p1_attack (kb_p1_attack),
+        .p1_kick   (kb_p1_kick),
         .p1_super  (kb_p1_super),
         .p2_left   (kb_p2_left),
         .p2_right  (kb_p2_right),
         .p2_jump   (kb_p2_jump),
         .p2_crouch (kb_p2_crouch),
         .p2_attack (kb_p2_attack),
+        .p2_kick   (kb_p2_kick),
         .p2_super  (kb_p2_super),
         .rematch   (kb_rematch)
     );
@@ -159,6 +161,7 @@ module top_fighter #(
     wire       p1_move_lock, p2_move_lock;
     wire       p1_kb_pulse, p1_kb_right, p1_kb_heavy;
     wire       p2_kb_pulse, p2_kb_right, p2_kb_heavy;
+    wire       p1_atk_kick,  p2_atk_kick;
     wire       p1_atk_super, p2_atk_super;
     wire       p1_atk_active, p2_atk_active;
     wire       p1_atk_vis, p2_atk_vis;
@@ -255,6 +258,7 @@ module top_fighter #(
         .move_left     (p1_left),
         .move_right    (p1_right),
         .attack_btn    (kb_p1_attack),
+        .kick_btn      (kb_p1_kick),
         .super_btn     (kb_p1_super),
         .x             (p1_x),
         .y_bottom      (p1_y_bot),
@@ -263,6 +267,7 @@ module top_fighter #(
         .is_crouching  (p1_crouching),
         .facing_right  (p1_facing),
         .got_hit       (p2_hits_p1),
+        .got_hit_kick  (p2_atk_kick),
         .got_hit_super (p2_atk_super),
         .my_hit_landed (p1_hits_p2),
         .state         (p1_state),
@@ -273,6 +278,7 @@ module top_fighter #(
         .kb_pulse      (p1_kb_pulse),
         .kb_right      (p1_kb_right),
         .kb_heavy      (p1_kb_heavy),
+        .atk_is_kick   (p1_atk_kick),
         .atk_is_super  (p1_atk_super),
         .atk_active    (p1_atk_active),
         .atk_box_vis   (p1_atk_vis),
@@ -291,6 +297,7 @@ module top_fighter #(
         .move_left     (kb_p2_left),
         .move_right    (kb_p2_right),
         .attack_btn    (kb_p2_attack),
+        .kick_btn      (kb_p2_kick),
         .super_btn     (kb_p2_super),
         .x             (p2_x),
         .y_bottom      (p2_y_bot),
@@ -299,6 +306,7 @@ module top_fighter #(
         .is_crouching  (p2_crouching),
         .facing_right  (p2_facing),
         .got_hit       (p1_hits_p2),
+        .got_hit_kick  (p1_atk_kick),
         .got_hit_super (p1_atk_super),
         .my_hit_landed (p2_hits_p1),
         .state         (p2_state),
@@ -309,6 +317,7 @@ module top_fighter #(
         .kb_pulse      (p2_kb_pulse),
         .kb_right      (p2_kb_right),
         .kb_heavy      (p2_kb_heavy),
+        .atk_is_kick   (p2_atk_kick),
         .atk_is_super  (p2_atk_super),
         .atk_active    (p2_atk_active),
         .atk_box_vis   (p2_atk_vis),
@@ -367,14 +376,16 @@ module top_fighter #(
     // -------------------------------------------------------------------------
     // Layer 2: Phase 4 BRAM Pixel-Art Sprites, Attack Effects & Block Shields
     // -------------------------------------------------------------------------
-    localparam [15:0] COL_ATK_FILL   = 16'hFA00; // Arcade orange-red strike energy
-    localparam [15:0] COL_ATK_EDGE   = 16'hFFE0; // Yellow strike rim
+    localparam [15:0] COL_ATK_FILL   = 16'hFA00; // Arcade orange-red punch energy
+    localparam [15:0] COL_ATK_EDGE   = 16'hFFE0; // Yellow punch rim
+    localparam [15:0] COL_KICK_FILL  = 16'hF81F; // Electric magenta kick energy
+    localparam [15:0] COL_KICK_EDGE  = 16'h07FF; // Cyan kick rim
     localparam [15:0] COL_SUP_FILL   = 16'hFFE0; // Blazing gold super beam fill
     localparam [15:0] COL_SUP_EDGE   = 16'hFFFF; // White super beam rim
     localparam [15:0] COL_SHIELD_OUT = 16'hFFFF; // White block shield rim
     localparam [15:0] COL_SHIELD_IN  = 16'h07FF; // Cyan block shield core
 
-    wire [13:0] p1_rom_addr, p2_rom_addr;
+    wire [14:0] p1_rom_addr, p2_rom_addr;
     wire [3:0]  p1_rom_pix,  p2_rom_pix;
 
     // Shared Dual-Port BRAM Sprite ROM (clocked at 125 MHz -> settled before pix_ce)
@@ -400,6 +411,7 @@ module top_fighter #(
         .fighter_y_bot (p1_y_bot),
         .facing_right  (p1_facing),
         .state         (p1_state),
+        .atk_is_kick   (p1_atk_kick),
         .anim_cnt      (flash_cnt),
         .hit_flash     (hit_flash),
         .rom_addr      (p1_rom_addr),
@@ -417,6 +429,7 @@ module top_fighter #(
         .fighter_y_bot (p2_y_bot),
         .facing_right  (p2_facing),
         .state         (p2_state),
+        .atk_is_kick   (p2_atk_kick),
         .anim_cnt      (flash_cnt),
         .hit_flash     (hit_flash),
         .rom_addr      (p2_rom_addr),
@@ -513,11 +526,15 @@ module top_fighter #(
         end else if (in_p1_atk) begin
             if (p1_atk_super)
                 comp_rgb = in_p1_atk_edge ? COL_SUP_EDGE : COL_SUP_FILL;
+            else if (p1_atk_kick)
+                comp_rgb = in_p1_atk_edge ? COL_KICK_EDGE : COL_KICK_FILL;
             else
                 comp_rgb = in_p1_atk_edge ? COL_ATK_EDGE : COL_ATK_FILL;
         end else if (in_p2_atk) begin
             if (p2_atk_super)
                 comp_rgb = in_p2_atk_edge ? COL_SUP_EDGE : COL_SUP_FILL;
+            else if (p2_atk_kick)
+                comp_rgb = in_p2_atk_edge ? COL_KICK_EDGE : COL_KICK_FILL;
             else
                 comp_rgb = in_p2_atk_edge ? COL_ATK_EDGE : COL_ATK_FILL;
         end else if (in_p1_shield) begin

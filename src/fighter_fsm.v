@@ -33,8 +33,9 @@ module fighter_fsm (
     // Controls
     input  wire       move_left,
     input  wire       move_right,
-    input  wire       attack_btn,
-    input  wire       super_btn,
+    input  wire       attack_btn,     // Fast punch
+    input  wire       kick_btn,       // Medium/long-reach kick
+    input  wire       super_btn,      // Super beam at 100% meter
     // Physics state feedback
     input  wire [9:0] x,
     input  wire [9:0] y_bottom,
@@ -44,6 +45,7 @@ module fighter_fsm (
     input  wire       facing_right,
     // Combat interaction with opponent
     input  wire       got_hit,        // Opponent's active hitbox overlaps our hurtbox
+    input  wire       got_hit_kick,   // Incoming hit is a Kick
     input  wire       got_hit_super,  // Incoming hit is a Super attack
     input  wire       my_hit_landed,  // Our active hitbox overlapped opponent this tick
     // FSM & Combat outputs
@@ -55,6 +57,7 @@ module fighter_fsm (
     output reg        kb_pulse,       // 1-frame_tick knockback trigger for fighter_physics
     output reg        kb_right,       // Knockback direction (1 = push right, 0 = push left)
     output reg        kb_heavy,       // 1 = heavy knockback (hit), 0 = light (block)
+    output reg        atk_is_kick,    // 1 if current attack is a Kick
     output reg        atk_is_super,   // 1 if current attack is a Super attack
     output wire       atk_active,     // 1 during active frames before hit connects
     output wire       atk_box_vis,    // 1 during active frames (for visual hitbox draw)
@@ -79,37 +82,49 @@ module fighter_fsm (
     // -------------------------------------------------------------------------
     // Frame Data & Damage Constants
     // -------------------------------------------------------------------------
-    localparam [4:0] ATK_ACTIVE_START  = 5'd4;
-    localparam [4:0] ATK_ACTIVE_END    = 5'd11; // Active frames 4..10 (7 frames)
-    localparam [4:0] ATK_TOTAL_FRAMES  = 5'd20;
+    localparam [4:0] PUNCH_START       = 5'd4;
+    localparam [4:0] PUNCH_END         = 5'd11; // Active frames 4..10 (7 frames)
+    localparam [4:0] PUNCH_TOTAL       = 5'd20;
+
+    localparam [4:0] KICK_START        = 5'd6;
+    localparam [4:0] KICK_END          = 5'd14; // Active frames 6..13 (8 frames)
+    localparam [4:0] KICK_TOTAL        = 5'd24;
+
     localparam [4:0] SUP_ACTIVE_END    = 5'd15; // Super active frames 4..14 (11 frames)
     localparam [4:0] SUP_TOTAL_FRAMES  = 5'd28;
 
     localparam [4:0] BLOCKSTUN_FRAMES  = 5'd10;
     localparam [4:0] HITSTUN_NORMAL    = 5'd16;
+    localparam [4:0] HITSTUN_KICK      = 5'd20;
     localparam [4:0] HITSTUN_SUPER     = 5'd24;
 
     localparam [7:0] DMG_NORMAL        = 8'd10;
+    localparam [7:0] DMG_KICK          = 8'd15;
     localparam [7:0] DMG_SUPER         = 8'd25;
     localparam [7:0] CHIP_NORMAL       = 8'd2;
+    localparam [7:0] CHIP_KICK         = 8'd3;
     localparam [7:0] CHIP_SUPER        = 8'd6;
 
     localparam [7:0] SUP_GAIN_HIT      = 8'd18;
+    localparam [7:0] SUP_GAIN_KICK     = 8'd22;
     localparam [7:0] SUP_GAIN_BLOCKED  = 8'd10;
     localparam [7:0] SUP_GAIN_TAKEN    = 8'd12;
 
     localparam [9:0] FIGHTER_W         = 10'd64;
-    localparam [9:0] NORM_REACH        = 10'd44;
+    localparam [9:0] PUNCH_REACH       = 10'd44;
+    localparam [9:0] KICK_REACH        = 10'd60;
     localparam [9:0] SUPER_REACH       = 10'd96;
 
     // -------------------------------------------------------------------------
     // Internal Registers
     // -------------------------------------------------------------------------
     reg attack_prev;
+    reg kick_prev;
     reg super_prev;
     reg hit_registered;
 
     wire attack_edge = attack_btn && !attack_prev;
+    wire kick_edge   = kick_btn   && !kick_prev;
     wire super_edge  = super_btn  && !super_prev;
 
     // Hold-back to block when grounded and not committed to an attack/hitstun/KO
@@ -123,34 +138,45 @@ module fighter_fsm (
                         (state == ST_HITSTUN) || (state == ST_KO);
 
     // Active hitbox window
-    wire [4:0] active_end = atk_is_super ? SUP_ACTIVE_END : ATK_ACTIVE_END;
-    wire [4:0] total_end  = atk_is_super ? SUP_TOTAL_FRAMES : ATK_TOTAL_FRAMES;
+    wire [4:0] active_start = atk_is_kick ? KICK_START : PUNCH_START;
+    wire [4:0] active_end   = atk_is_super ? SUP_ACTIVE_END :
+                              (atk_is_kick ? KICK_END : PUNCH_END);
+    wire [4:0] total_end    = atk_is_super ? SUP_TOTAL_FRAMES :
+                              (atk_is_kick ? KICK_TOTAL : PUNCH_TOTAL);
 
     wire in_active_window = (state == ST_ATTACK) &&
-                            (state_timer >= ATK_ACTIVE_START) &&
+                            (state_timer >= active_start) &&
                             (state_timer < active_end);
 
     assign atk_box_vis = in_active_window;
     assign atk_active  = in_active_window && !hit_registered && !round_over;
 
     // Active Hitbox Coordinates (clamped safely to screen bounds)
-    wire [9:0] reach = atk_is_super ? SUPER_REACH : NORM_REACH;
+    wire [9:0] reach = atk_is_super ? SUPER_REACH :
+                       (atk_is_kick ? KICK_REACH : PUNCH_REACH);
 
     assign atk_x0 = facing_right ? (x + FIGHTER_W)
                                  : ((x >= reach) ? (x - reach) : 10'd0);
     assign atk_x1 = facing_right ? (((x + FIGHTER_W + reach) < 10'd640) ? (x + FIGHTER_W + reach) : 10'd640)
                                  : x;
 
-    // Vertical hitbox placement (mid-chest when standing, lower when crouching)
-    wire [9:0] box_y_off = atk_is_super ? 10'd104 : (is_crouching ? 10'd58 : 10'd96);
-    wire [9:0] box_h     = atk_is_super ? 10'd48  : 10'd24;
+    // Vertical hitbox placement (mid-chest punch, mid-low kick, tall super)
+    wire [9:0] box_y_off = atk_is_super ? 10'd104 :
+                           atk_is_kick  ? 10'd64  :
+                           (is_crouching ? 10'd58 : 10'd96);
+    wire [9:0] box_h     = atk_is_super ? 10'd48 :
+                           atk_is_kick  ? 10'd28 : 10'd24;
 
     assign atk_y0 = (y_bottom >= box_y_off) ? (y_bottom - box_y_off) : 10'd0;
     assign atk_y1 = atk_y0 + box_h;
 
     // Damage & super saturation helpers
-    wire [7:0] raw_dmg  = got_hit_super ? DMG_SUPER  : DMG_NORMAL;
-    wire [7:0] raw_chip = got_hit_super ? CHIP_SUPER : CHIP_NORMAL;
+    wire [7:0] raw_dmg  = got_hit_super ? DMG_SUPER  :
+                          (got_hit_kick ? DMG_KICK   : DMG_NORMAL);
+    wire [7:0] raw_chip = got_hit_super ? CHIP_SUPER :
+                          (got_hit_kick ? CHIP_KICK  : CHIP_NORMAL);
+    wire [4:0] raw_stun = got_hit_super ? HITSTUN_SUPER :
+                          (got_hit_kick ? HITSTUN_KICK  : HITSTUN_NORMAL);
 
     wire [7:0] hp_after_hit   = (hp > raw_dmg) ? (hp - raw_dmg) : 8'd0;
     // Blocking chip damage never causes KO (leaves at least 1 HP)
@@ -177,14 +203,17 @@ module fighter_fsm (
             hp             <= 8'd100;
             super_meter    <= 8'd0;
             attack_prev    <= 1'b0;
+            kick_prev      <= 1'b0;
             super_prev     <= 1'b0;
             hit_registered <= 1'b0;
+            atk_is_kick    <= 1'b0;
             atk_is_super   <= 1'b0;
             kb_pulse       <= 1'b0;
             kb_right       <= 1'b0;
             kb_heavy       <= 1'b0;
         end else if (frame_tick) begin
             attack_prev <= attack_btn;
+            kick_prev   <= kick_btn;
             super_prev  <= super_btn;
             kb_pulse    <= 1'b0;
 
@@ -194,6 +223,7 @@ module fighter_fsm (
                 hp             <= 8'd100;
                 super_meter    <= 8'd0;
                 hit_registered <= 1'b0;
+                atk_is_kick    <= 1'b0;
                 atk_is_super   <= 1'b0;
                 kb_pulse       <= 1'b0;
             end else begin
@@ -201,7 +231,7 @@ module fighter_fsm (
                 if (atk_active && my_hit_landed) begin
                     hit_registered <= 1'b1;
                     if (!atk_is_super) begin
-                        super_meter <= add_super(super_meter, SUP_GAIN_HIT);
+                        super_meter <= add_super(super_meter, atk_is_kick ? SUP_GAIN_KICK : SUP_GAIN_HIT);
                     end
                 end
 
@@ -224,7 +254,7 @@ module fighter_fsm (
                             state_timer <= 5'd0;
                         end else begin
                             state       <= ST_HITSTUN;
-                            state_timer <= got_hit_super ? HITSTUN_SUPER : HITSTUN_NORMAL;
+                            state_timer <= raw_stun;
                         end
                     end
                 end else if (state == ST_KO) begin
@@ -241,6 +271,7 @@ module fighter_fsm (
                             if (state_timer + 5'd1 >= total_end) begin
                                 state        <= on_ground ? (is_crouching ? ST_CROUCH : ST_IDLE) : ST_JUMP;
                                 state_timer  <= 5'd0;
+                                atk_is_kick  <= 1'b0;
                                 atk_is_super <= 1'b0;
                             end else begin
                                 state_timer <= state_timer + 5'd1;
@@ -262,12 +293,20 @@ module fighter_fsm (
                                 state          <= ST_ATTACK;
                                 state_timer    <= 5'd0;
                                 hit_registered <= 1'b0;
+                                atk_is_kick    <= 1'b0;
                                 atk_is_super   <= 1'b1;
                                 super_meter    <= 8'd0;
+                            end else if (kick_edge) begin
+                                state          <= ST_ATTACK;
+                                state_timer    <= 5'd0;
+                                hit_registered <= 1'b0;
+                                atk_is_kick    <= 1'b1;
+                                atk_is_super   <= 1'b0;
                             end else if (attack_edge) begin
                                 state          <= ST_ATTACK;
                                 state_timer    <= 5'd0;
                                 hit_registered <= 1'b0;
+                                atk_is_kick    <= 1'b0;
                                 atk_is_super   <= 1'b0;
                             end else if (!on_ground) begin
                                 state <= ST_JUMP;

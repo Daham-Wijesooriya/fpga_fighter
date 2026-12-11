@@ -16,14 +16,14 @@ module sprite_rom #(
     parameter MEM_FILE = "fighter_sprites.mem"
 ) (
     input  wire        clk,
-    input  wire [13:0] addr_a,
+    input  wire [14:0] addr_a,
     output reg  [3:0]  dout_a,
-    input  wire [13:0] addr_b,
+    input  wire [14:0] addr_b,
     output reg  [3:0]  dout_b
 );
 
     (* rom_style = "block" *)
-    reg [3:0] rom [0:16383];
+    reg [3:0] rom [0:18431];
 
     initial begin
         $readmemh(MEM_FILE, rom);

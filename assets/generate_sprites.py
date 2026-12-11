@@ -26,7 +26,7 @@ import zlib
 
 W = 32
 H = 64
-NUM_FRAMES = 8
+NUM_FRAMES = 9
 
 # Palette index meanings (mapped to P1 Blue/Cyan & P2 Red/Gold in Verilog):
 #  0: Transparent
@@ -277,6 +277,27 @@ def make_hit_ko():
     return add_outline(g)
 
 
+def make_kick():
+    g = new_grid()
+    # Planted back standing leg
+    draw_leg(g, 11, 38, 9, 62)
+    # Guard arms tucked for balance
+    draw_arm(g, 10, 22, 6, 26)
+    draw_torso(g, 13, 20)
+    draw_head(g, 12, 8, tail_dy=1)
+    draw_arm(g, 16, 22, 19, 25)
+    # Extended side-kick leg thrusting all the way to the right edge
+    line(g, 16, 39, 27, 36, 14, thick=4)
+    line(g, 17, 39, 27, 36, 2, thick=2)
+    # Glowing foot / boot impact at tip of kick
+    rect(g, 26, 34, 31, 39, 15)
+    rect(g, 25, 35, 27, 38, 13)
+    # Speed lines above & below kicking leg
+    rect(g, 22, 32, 30, 33, 13)
+    rect(g, 22, 40, 30, 41, 13)
+    return add_outline(g)
+
+
 def write_png(path, width, height, rgb_bytes):
     def chunk(tag, data):
         return (struct.pack(">I", len(data)) + tag + data +
@@ -306,8 +327,9 @@ def main():
         make_walk(1),   # 3: WALK_1
         make_jump(),    # 4: JUMP
         make_crouch(),  # 5: CROUCH
-        make_attack(),  # 6: ATTACK
+        make_attack(),  # 6: ATTACK (punch)
         make_hit_ko(),  # 7: HIT_KO
+        make_kick(),    # 8: KICK
     ]
 
     mem_path = os.path.join(out_dir, "fighter_sprites.mem")

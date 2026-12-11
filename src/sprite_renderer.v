@@ -19,10 +19,11 @@ module sprite_renderer #(
     input  wire [9:0]  fighter_y_bot, // Feet Y coordinate
     input  wire        facing_right,
     input  wire [2:0]  state,
+    input  wire        atk_is_kick,   // 1 = render Kick frame during ST_ATTACK
     input  wire [4:0]  anim_cnt,      // 60 Hz animation frame counter
     input  wire        hit_flash,     // 15 Hz hitstun strobe
     // BRAM ROM interface
-    output wire [13:0] rom_addr,
+    output wire [14:0] rom_addr,
     input  wire [3:0]  rom_pix,       // 4-bit palette index (0 = transparent)
     // Compositor output
     output wire        sprite_active,
@@ -40,26 +41,27 @@ module sprite_renderer #(
     localparam [2:0] ST_KO      = 3'd7;
 
     // Animation Frame Indices in fighter_sprites.mem
-    localparam [2:0] FR_IDLE_0  = 3'd0;
-    localparam [2:0] FR_IDLE_1  = 3'd1;
-    localparam [2:0] FR_WALK_0  = 3'd2;
-    localparam [2:0] FR_WALK_1  = 3'd3;
-    localparam [2:0] FR_JUMP    = 3'd4;
-    localparam [2:0] FR_CROUCH  = 3'd5;
-    localparam [2:0] FR_ATTACK  = 3'd6;
-    localparam [2:0] FR_HIT_KO  = 3'd7;
+    localparam [3:0] FR_IDLE_0  = 4'd0;
+    localparam [3:0] FR_IDLE_1  = 4'd1;
+    localparam [3:0] FR_WALK_0  = 4'd2;
+    localparam [3:0] FR_WALK_1  = 4'd3;
+    localparam [3:0] FR_JUMP    = 4'd4;
+    localparam [3:0] FR_CROUCH  = 4'd5;
+    localparam [3:0] FR_ATTACK  = 4'd6;
+    localparam [3:0] FR_HIT_KO  = 4'd7;
+    localparam [3:0] FR_KICK    = 4'd8;
 
     // -------------------------------------------------------------------------
     // Animation Frame Selector
     // -------------------------------------------------------------------------
-    reg [2:0] frame_id;
+    reg [3:0] frame_id;
     always @(*) begin
         case (state)
             ST_IDLE:    frame_id = anim_cnt[4] ? FR_IDLE_1 : FR_IDLE_0;
             ST_WALK:    frame_id = anim_cnt[3] ? FR_WALK_1 : FR_WALK_0;
             ST_JUMP:    frame_id = FR_JUMP;
             ST_CROUCH:  frame_id = FR_CROUCH;
-            ST_ATTACK:  frame_id = FR_ATTACK;
+            ST_ATTACK:  frame_id = atk_is_kick ? FR_KICK : FR_ATTACK;
             ST_BLOCK:   frame_id = FR_IDLE_0;
             ST_HITSTUN: frame_id = FR_HIT_KO;
             ST_KO:      frame_id = FR_HIT_KO;

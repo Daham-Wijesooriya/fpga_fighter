@@ -77,22 +77,26 @@ struct Ps2Tx {
 static bool map_sdl_key(SDL_Keycode sym, uint8_t &code, bool &extended) {
   extended = false;
   switch (sym) {
-  // Player 1: WASD + F (attack) + G (super)
+  // Player 1: WASD + F (punch) + H (kick) + G (super)
   case SDLK_a: code = 0x1C; return true;
   case SDLK_d: code = 0x23; return true;
   case SDLK_w: code = 0x1D; return true;
   case SDLK_s: code = 0x1B; return true;
   case SDLK_f: code = 0x2B; return true;
+  case SDLK_h: code = 0x33; return true;
   case SDLK_g: code = 0x34; return true;
-  // Player 2: Arrow keys + Numpad 1/0 (or J/K fallback)
-  case SDLK_LEFT:  code = 0x6B; extended = true; return true;
-  case SDLK_RIGHT: code = 0x74; extended = true; return true;
-  case SDLK_UP:    code = 0x75; extended = true; return true;
-  case SDLK_DOWN:  code = 0x72; extended = true; return true;
-  case SDLK_KP_1:  code = 0x69; return true;
-  case SDLK_KP_0:  code = 0x70; return true;
-  case SDLK_j:     code = 0x3B; return true;
-  case SDLK_k:     code = 0x42; return true;
+  // Player 2: Arrow keys + Numpad 1/3/./0 (or J/L/K fallback)
+  case SDLK_LEFT:      code = 0x6B; extended = true; return true;
+  case SDLK_RIGHT:     code = 0x74; extended = true; return true;
+  case SDLK_UP:        code = 0x75; extended = true; return true;
+  case SDLK_DOWN:      code = 0x72; extended = true; return true;
+  case SDLK_KP_1:      code = 0x69; return true;
+  case SDLK_KP_3:      code = 0x7A; return true;
+  case SDLK_KP_PERIOD: code = 0x71; return true;
+  case SDLK_KP_0:      code = 0x70; return true;
+  case SDLK_j:         code = 0x3B; return true;
+  case SDLK_l:         code = 0x4B; return true;
+  case SDLK_k:         code = 0x42; return true;
   // Rematch: Space / Enter
   case SDLK_SPACE:    code = 0x29; return true;
   case SDLK_RETURN:   code = 0x5A; return true;

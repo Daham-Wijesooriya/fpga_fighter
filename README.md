@@ -1,11 +1,11 @@
 # FPGA Fighter — Pure RTL 2-Player Arcade Fighting Game
 
-A 2-player 2D arcade fighting game implemented in **100% pure synthesizable Verilog-2001 HDL** — no ARM processor, no MicroBlaze, and no framebuffers. All graphics compositing, VGA timing, game physics, and collision logic run directly in FPGA fabric.
+A 2-player 2D arcade fighting game implemented in **100% pure synthesizable Verilog-2001 HDL** — no ARM processor, no MicroBlaze, and no framebuffers. All graphics compositing, VGA timing, PS/2 keyboard decoding, combat physics, hitboxes, round management, and BRAM pixel-art sprite rendering run directly in FPGA fabric.
 
 - **Target Board:** NI / Digilent DSDB rev. C
 - **FPGA Device:** Xilinx Zynq-7020 (`xc7z020clg484-1`)
 - **Display Output:** 640×480 @ 60 Hz VGA, 16-bit RGB565 (`vga_r[4:0]`, `vga_g[5:0]`, `vga_b[4:0]`, `hsync`, `vsync`)
-- **Development Strategy:** *White-Box First* — verify VGA timing, HUD, movement, and hitboxes with solid geometry before adding BRAM pixel-art sprites.
+- **Current Status:** **Phases 1–4 Complete** (VGA sync & HUD, 125 MHz → 25 MHz clocking, PS/2 2-player controls, physics, 8-state combat FSM, hitboxes/blocking/super/KO, and dual-port BRAM pixel-art sprites)
 
 ---
 
@@ -15,45 +15,73 @@ A 2-player 2D arcade fighting game implemented in **100% pure synthesizable Veri
 fpga_fighter/
 ├── src/
 │   ├── vga_sync.v          # 640x480 @ 60Hz VGA timing generator + 60Hz frame_tick
-│   ├── hud_renderer.v      # Pure combinational arcade HUD (HP bars, 7-seg timer, super meters)
-│   └── top_fighter.v       # Top-level clock divider, 3-layer compositor & registered VGA outputs
+│   ├── ps2_rx.v            # 125 MHz PS/2 serial receiver (2-FF sync, 16-sample glitch filter, parity & watchdog)
+│   ├── keyboard_decoder.v  # PS/2 Set-2 2-player decoder (WASD+F/G, Arrows+Num1/Num0 or J/K, Space/Enter)
+│   ├── fighter_physics.v   # 60 Hz walking, jumping, gravity, crouching, wall/pushbox collision & knockback
+│   ├── fighter_fsm.v       # 8-state combat FSM (idle/walk/jump/crouch/attack/block/hitstun/KO) + HP & super
+│   ├── round_manager.v     # 99->00 countdown timer, KO/TIME OVER detection, winner banner & auto-rematch
+│   ├── sprite_rom.v        # Shared dual-port synchronous Block RAM (8 frames x 32x64 x 4-bit indexed)
+│   ├── sprite_renderer.v   # Animation selector, horizontal flip, KO floor lay-down & dual RGB565 palettes
+│   ├── hud_renderer.v      # Combinational HUD (HP bars, live super meters, 7-seg timer, 5x7 KO/WIN banner)
+│   └── top_fighter.v       # Top-level 125->25 MHz clock enable, AABB collision & 3-layer VGA compositor
+├── assets/
+│   ├── generate_sprites.py # Generates 8-frame pixel-art sprite ROM (.mem) and preview sprite sheet
+│   ├── fighter_sprites.mem # 16,384 x 4-bit hex sprite ROM loaded into Xilinx BRAM
+│   └── sprite_sheet_preview.png
 ├── sim/
-│   ├── sim_main.cpp        # Real-time Verilator + SDL2 640x480 live VGA simulator
-│   ├── tb_vga_ppm.v        # 1-frame Verilog testbench (exports P3 PPM + blanking check)
-│   └── ppm_to_png.py       # Converts vga_frame.ppm -> sim/vga_frame.png (zero-dependency fallback)
+│   ├── sim_main.cpp        # Real-time Verilator + SDL2 640x480 interactive 2-player VGA simulator
+│   ├── tb_vga_ppm.v        # 1-frame Verilog testbench (exports P3 PPM + blanking & frame_tick checks)
+│   ├── ppm_to_png.py       # Converts vga_frame.ppm -> sim/vga_frame.png
+│   └── vga_frame.png       # Latest verified captured 640x480 frame
 ├── constraints/
-│   ├── DSDB_Master.xdc     # Official NI DSDB rev. C master constraints (active Phase 1 pins enabled)
+│   ├── DSDB_Master.xdc     # Official NI DSDB rev. C master constraints (active pins enabled)
 │   └── dsdb_fighter.xdc    # Reference template XDC
-├── assets/                 # Future BRAM pixel-art sprite PNGs and .mem files
 └── README.md
 ```
 
 ---
 
-## Phase 1 Architecture (Current)
+## Controls (Hardware USB-HID PS/2 & Live Simulator)
+
+| Action | Player 1 | Player 2 |
+| --- | --- | --- |
+| Move Left / Right | `A` / `D` *(or `btn[0]` / `btn[1]`)* | `←` / `→` *(or Numpad `4` / `6`)* |
+| Jump / Crouch | `W` / `S` *(or `btn[2]` / `btn[3]`)* | `↑` / `↓` *(or Numpad `8` / `2`)* |
+| Block | Hold away from opponent (grounded) | Hold away from opponent (grounded) |
+| Punch (fast, 10 dmg) | `F` | `Numpad 1` *(or `J`)* |
+| Kick (long reach, 15 dmg) | `H` | `Numpad 3` / `Numpad .` *(or `L`)* |
+| Super Attack (100% meter, 25 dmg) | `G` | `Numpad 0` *(or `K`)* |
+| Instant Rematch (after KO) | `Space` / `Enter` | `Space` / `Enter` / `Numpad Enter` |
+
+---
+
+## Architecture Overview (Phase 4)
 
 ### RTL Modules
 | Module | File | Description |
 | --- | --- | --- |
-| `vga_sync` | `src/vga_sync.v` | Generates standard VESA 640×480 @ 60 Hz timing (`800×525` total counts) from a 25 MHz pixel clock, active-low `hsync`/`vsync`, `video_active`, `pixel_x[9:0]`, `pixel_y[9:0]`, and a single-cycle 60 Hz `frame_tick` pulse at the start of vertical blanking (`v_cnt == 480, h_cnt == 0`). |
-| `hud_renderer` | `src/hud_renderer.v` | Pure combinational RGB565 arcade HUD drawing P1 & P2 yellow/red health bars (`0..100` HP draining toward center) with 2 px white borders, a centered timer box with 2-digit 7-segment digits (`00..99`), and two segmented bottom super-meter bars. |
-| `top_fighter` | `src/top_fighter.v` | Divides the system clock to 25 MHz, drives a 3-layer priority compositor, and registers all VGA outputs while strictly forcing `vga_r`, `vga_g`, and `vga_b` to `0` during blanking intervals. |
-
-### 3-Layer Priority Compositor
-1. **Layer 1 (Top):** Arcade HUD (`hud_renderer`)
-2. **Layer 2 (Mid):** Placeholder P1 (blue, left) and P2 (red, right) fighter rectangles standing on the floor line (`y = 380`), each outlined with a 2-pixel cyan hurtbox
-3. **Layer 3 (Background):** 9-band RGB565 dusk sky gradient above `y = 380` and a dark 32×16 checkerboard tiled floor below `y = 380`
+| `vga_sync` | `src/vga_sync.v` | Generates VESA 640×480 @ 60 Hz timing (`800×525` total counts) using a synchronous 25 MHz `pix_ce` from the 125 MHz board clock, outputting active-low `hsync`/`vsync`, `video_active`, `pixel_x/y`, and a 1-cycle 60 Hz `frame_tick`. |
+| `ps2_rx` | `src/ps2_rx.v` | 125 MHz PS/2 receiver with 2-FF synchronizers, 16-sample (128 ns) `ps2_clk` glitch filter, odd-parity/start/stop validation, and a 2 ms frame watchdog. |
+| `keyboard_decoder` | `src/keyboard_decoder.v` | Multi-key rollover PS/2 Set-2 decoder supporting Make/Break (`0xF0`) and Extended (`0xE0`) prefixes for both players, including USB-HID-to-PS/2 bridge compatibility for arrow and numpad keys. |
+| `fighter_physics` | `src/fighter_physics.v` | 60 Hz movement, jumping with signed gravity, crouching, auto-facing, stage wall clamping, grounded pushbox separation, combat movement lock, decaying knockback, and round reset. |
+| `fighter_fsm` | `src/fighter_fsm.v` | 8-state combat FSM (`IDLE`, `WALK`, `JUMP`, `CROUCH`, `ATTACK`, `BLOCK`, `HITSTUN`, `KO`) with startup/active/recovery frame data, single-hit tracking, hold-back blocking (non-lethal chip), and 0–100 HP & super meters. |
+| `round_manager` | `src/round_manager.v` | 60 Hz → 1 Hz countdown timer (`99 → 00`), KO and TIME OVER detection, winner latching (`P1 WINS` / `P2 WINS` / `DRAW`), 3-second banner hold, and automatic or button-triggered round reset. |
+| `sprite_rom` | `src/sprite_rom.v` | Shared dual-port synchronous Block RAM (`(* rom_style = "block" *)`, ~2× RAMB36E1) storing 8 frames of 32×64 4-bit indexed pixel art (`assets/fighter_sprites.mem`), serving P1 and P2 simultaneously with zero pixel-offset latency. |
+| `sprite_renderer` | `src/sprite_renderer.v` | Maps fighter FSM state & animation timer to sprite frames, scales 32×64 → 64×128, handles hardware horizontal flipping (`facing_right`), 90° floor lay-down on KO, hitstun strobe, and dual 16-color RGB565 palettes (P1 Cobalt/Cyan vs. P2 Crimson/Gold). |
+| `hud_renderer` | `src/hud_renderer.v` | Pure combinational RGB565 arcade HUD drawing P1 & P2 health bars, live segmented super meters (pulsing gold at 100%), 2-digit 7-segment timer, and a 5×7 pixel-art center KO / TIME / Winner banner. |
+| `top_fighter` | `src/top_fighter.v` | Divide-by-5 synchronous `pix_ce` (125 MHz → 25.000 MHz), AABB hitbox-vs-hurtbox collision, 3-layer priority compositor (HUD → Attack Effects / Block Shields / BRAM Sprites → Dusk Sky & Tiled Floor), and registered blanked VGA outputs. |
 
 ---
 
 ## PC Visual Verification (No FPGA Required)
 
-### Option 1: Real-Time Live VGA Window (Verilator + SDL2 on WSL Ubuntu)
+### Option 1: Real-Time Interactive VGA Window (Verilator + SDL2 on WSL Ubuntu)
 Run inside WSL (`Ubuntu`) from the `sim/` directory:
 
 ```bash
 verilator --cc --exe --build -j 0 \
   --top-module top_fighter \
+  -GSPRITE_MEM_FILE='"../assets/fighter_sprites.mem"' \
   -I../src ../src/top_fighter.v sim_main.cpp \
   -CFLAGS "$(sdl2-config --cflags)" \
   -LDFLAGS "$(sdl2-config --libs)" \
@@ -64,20 +92,13 @@ verilator --cc --exe --build -j 0 \
 Press `Esc` or close the window to exit.
 
 ### Option 2: Single-Frame PNG via Vivado Simulator (`xsim`)
-1. Add `src/vga_sync.v`, `src/hud_renderer.v`, `src/top_fighter.v` as Design Sources and `sim/tb_vga_ppm.v` as a Simulation Source in Vivado.
-2. Run **Behavioral Simulation**, then run `run -all` in the Vivado Tcl Console (1 full frame takes ~16.8 ms).
+1. Open `vivado_proj/vivado_proj.xpr` (all RTL sources and `assets/fighter_sprites.mem` are already added).
+2. Run **Behavioral Simulation**, then run `run -all` in the Vivado Tcl Console (1 full frame takes ~15.4 ms).
 3. Convert the captured PPM to PNG from the project root:
    ```powershell
    python sim/ppm_to_png.py
    ```
 4. Open `sim/vga_frame.png` to inspect the rendered frame.
-
-### Option 3: Single-Frame PNG via Icarus Verilog
-```powershell
-iverilog -g2001 -Wall -o sim/tb_vga_ppm.vvp src/vga_sync.v src/hud_renderer.v src/top_fighter.v sim/tb_vga_ppm.v
-vvp sim/tb_vga_ppm.vvp
-python sim/ppm_to_png.py
-```
 
 ---
 
@@ -87,18 +108,20 @@ Use `constraints/DSDB_Master.xdc` with `top_fighter` as the top module:
 
 | Signal | DSDB Pin(s) | Notes |
 | --- | --- | --- |
-| `clk_100mhz` | `L18` | **Note:** DSDB rev. C onboard oscillator (`sysclk_125mhz`) is **125 MHz** — switch the clock divider to divide-by-5 (or use a Vivado Clocking Wizard / MMCM) for an exact 25 MHz pixel clock on hardware. |
+| `clk_100mhz` | `L18` | NI DSDB rev. C 125 MHz oscillator (`sysclk_125mhz`), divided by 5 via synchronous `pix_ce` for an exact 25.000 MHz VGA pixel clock. |
 | `rst_n` | `T6` (`sw[0]`) | Active-low reset: switch **UP** = run, **DOWN** = reset. |
-| `vga_r[4:0]` | `B15, A17, A19, A22, D22` | 5-bit Red (`LVCMOS33`) |
-| `vga_g[5:0]` | `C15, A16, B17, A21, B22, F21` | 6-bit Green (`LVCMOS33`) |
-| `vga_b[4:0]` | `B16, A18, B21, C22, F22` | 5-bit Blue (`LVCMOS33`) |
-| `hsync`, `vsync` | `G22`, `H22` | Active-low VGA sync (`LVCMOS33`) |
+| `ps2_clk`, `ps2_data` | `Y11`, `R7` | USB-HID PS/2 keyboard channel 0 (`LVCMOS33`). |
+| `btn[3:0]` | `U12, V12, U7, Y6` | Onboard pushbuttons fallback for P1 (Left, Right, Jump, Crouch). |
+| `vga_r[4:0]` | `B15, A17, A19, A22, D22` | 5-bit Red (`LVCMOS33`). |
+| `vga_g[5:0]` | `C15, A16, B17, A21, B22, F21` | 6-bit Green (`LVCMOS33`). |
+| `vga_b[4:0]` | `B16, A18, B21, C22, F22` | 5-bit Blue (`LVCMOS33`). |
+| `hsync`, `vsync` | `G22`, `H22` | Active-low VGA sync (`LVCMOS33`). |
 
 ---
 
 ## Roadmap
 
 - [x] **Phase 1:** VGA 640×480 @ 60 Hz sync, arcade HUD, placeholder fighters, dusk sky/floor compositor, and PC verification (Vivado `xsim` PPM + Verilator/SDL2 live window)
-- [x] **Phase 2:** 125 MHz → 25 MHz hardware clocking, 2-player input (PS/2 keyboard + onboard buttons), movement, jumping, gravity, crouching, stage boundaries, and live 60 Hz round timer on `frame_tick`
+- [x] **Phase 2:** 125 MHz → 25 MHz synchronous `pix_ce` hardware clocking, 2-player input (PS/2 keyboard + onboard buttons), movement, jumping, gravity, crouching, stage boundaries, and live 60 Hz round timer on `frame_tick`
 - [x] **Phase 3:** Fighter FSM (idle, walk, jump, crouch, attack, hitstun, block, KO), active hitboxes vs. hurtboxes, HP & super-meter logic, round timer, and KO/victory states
 - [x] **Phase 4:** BRAM pixel-art sprite ROMs (`.mem`), horizontal flipping, and animation frames
