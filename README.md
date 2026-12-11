@@ -7,7 +7,9 @@ A 2-player 2D arcade fighting game implemented in **100% pure synthesizable Veri
 - **Display Output:** 640×480 @ 60 Hz VGA, 16-bit RGB565 (`vga_r[4:0]`, `vga_g[5:0]`, `vga_b[4:0]`, `hsync`, `vsync`)
 - **Current Status:** **Phases 1–4 Complete** (VGA sync & HUD, 125 MHz → 25 MHz clocking, PS/2 2-player controls, physics, 8-state combat FSM, hitboxes/blocking/super/KO, and dual-port BRAM pixel-art sprites)
 
-![FPGA Fighter 640x480 VGA Output](sim/vga_frame.png)
+<p align="center">
+  <img src="sim/vga_frame.png" alt="FPGA Fighter 640x480 VGA Output" width="640" />
+</p>
 
 ---
 
@@ -126,4 +128,7 @@ Use `constraints/DSDB_Master.xdc` with `top_fighter` as the top module:
 - [x] **Phase 1:** VGA 640×480 @ 60 Hz sync, arcade HUD, placeholder fighters, dusk sky/floor compositor, and PC verification (Vivado `xsim` PPM + Verilator/SDL2 live window)
 - [x] **Phase 2:** 125 MHz → 25 MHz synchronous `pix_ce` hardware clocking, 2-player input (PS/2 keyboard + onboard buttons), movement, jumping, gravity, crouching, stage boundaries, and live 60 Hz round timer on `frame_tick`
 - [x] **Phase 3:** Fighter FSM (idle, walk, jump, crouch, attack, hitstun, block, KO), active hitboxes vs. hurtboxes, HP & super-meter logic, round timer, and KO/victory states
-- [x] **Phase 4:** BRAM pixel-art sprite ROMs (`.mem`), horizontal flipping, and animation frames
+- [x] **Phase 4:** BRAM pixel-art sprite ROMs (`.mem`), horizontal flipping, and animation frames (including Kick move)
+- [ ] **Phase 5:** Enhanced graphics & stage art — higher-resolution fighter sprites, detailed parallax background layers (cityscape/dojo silhouettes, animated sky/clouds), and textured stage floor tiles
+- [ ] **Phase 6:** Smoother multi-frame animations — multi-frame startup/follow-through cycles for punch, kick, super, jump, block, hit-sparks, and KO fall animations
+- [ ] **Phase 7:** Expanded combat & game modes — special moves/projectiles, combo counter HUD, Best-of-3 round win markers, character/color select screen, and optional single-player CPU opponent
