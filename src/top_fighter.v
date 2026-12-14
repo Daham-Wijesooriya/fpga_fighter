@@ -16,7 +16,11 @@
 `timescale 1ns / 1ps
 
 module top_fighter #(
-    parameter SPRITE_MEM_FILE = "fighter_sprites.mem"
+    parameter BG_MEM_FILE     = "bg_stage.mem",
+    parameter P1_SPR_MEM_FILE = "p1_sprites.mem",
+    parameter P1_PAL_MEM_FILE = "p1_palette.mem",
+    parameter P2_SPR_MEM_FILE = "p2_sprites.mem",
+    parameter P2_PAL_MEM_FILE = "p2_palette.mem"
 ) (
     input  wire       clk_100mhz, // Connected to NI DSDB L18 (125 MHz oscillator)
     input  wire       rst_n,      // Active-low reset (sw[0])
@@ -385,26 +389,38 @@ module top_fighter #(
     localparam [15:0] COL_SHIELD_OUT = 16'hFFFF; // White block shield rim
     localparam [15:0] COL_SHIELD_IN  = 16'h07FF; // Cyan block shield core
 
-    wire [14:0] p1_rom_addr, p2_rom_addr;
-    wire [3:0]  p1_rom_pix,  p2_rom_pix;
+    wire [16:0] p1_rom_addr,   p2_rom_addr;
+    wire [7:0]  p1_rom_idx,    p2_rom_idx;
+    wire        p1_rom_opaque, p2_rom_opaque;
+    wire [15:0] p1_rom_rgb,    p2_rom_rgb;
 
-    // Shared Dual-Port BRAM Sprite ROM (clocked at 125 MHz -> settled before pix_ce)
+    // Dedicated Native 64x128 BRAM Sprite + Palette ROMs for P1 & P2
     sprite_rom #(
-        .MEM_FILE (SPRITE_MEM_FILE)
-    ) u_sprite_rom (
-        .clk    (clk_100mhz),
-        .addr_a (p1_rom_addr),
-        .dout_a (p1_rom_pix),
-        .addr_b (p2_rom_addr),
-        .dout_b (p2_rom_pix)
+        .SPR_MEM_FILE (P1_SPR_MEM_FILE),
+        .PAL_MEM_FILE (P1_PAL_MEM_FILE)
+    ) u_p1_rom (
+        .clk        (clk_100mhz),
+        .addr       (p1_rom_addr),
+        .pix_idx    (p1_rom_idx),
+        .pix_opaque (p1_rom_opaque),
+        .pix_rgb    (p1_rom_rgb)
+    );
+
+    sprite_rom #(
+        .SPR_MEM_FILE (P2_SPR_MEM_FILE),
+        .PAL_MEM_FILE (P2_PAL_MEM_FILE)
+    ) u_p2_rom (
+        .clk        (clk_100mhz),
+        .addr       (p2_rom_addr),
+        .pix_idx    (p2_rom_idx),
+        .pix_opaque (p2_rom_opaque),
+        .pix_rgb    (p2_rom_rgb)
     );
 
     wire        p1_spr_active, p2_spr_active;
     wire [15:0] p1_spr_rgb,    p2_spr_rgb;
 
-    sprite_renderer #(
-        .IS_P2 (0)
-    ) u_p1_sprite (
+    sprite_renderer u_p1_sprite (
         .pixel_x       (pixel_x),
         .pixel_y       (pixel_y),
         .fighter_x     (p1_x),
@@ -415,14 +431,13 @@ module top_fighter #(
         .anim_cnt      (flash_cnt),
         .hit_flash     (hit_flash),
         .rom_addr      (p1_rom_addr),
-        .rom_pix       (p1_rom_pix),
+        .rom_opaque    (p1_rom_opaque),
+        .rom_rgb       (p1_rom_rgb),
         .sprite_active (p1_spr_active),
         .sprite_rgb    (p1_spr_rgb)
     );
 
-    sprite_renderer #(
-        .IS_P2 (1)
-    ) u_p2_sprite (
+    sprite_renderer u_p2_sprite (
         .pixel_x       (pixel_x),
         .pixel_y       (pixel_y),
         .fighter_x     (p2_x),
@@ -433,7 +448,8 @@ module top_fighter #(
         .anim_cnt      (flash_cnt),
         .hit_flash     (hit_flash),
         .rom_addr      (p2_rom_addr),
-        .rom_pix       (p2_rom_pix),
+        .rom_opaque    (p2_rom_opaque),
+        .rom_rgb       (p2_rom_rgb),
         .sprite_active (p2_spr_active),
         .sprite_rgb    (p2_spr_rgb)
     );
@@ -475,45 +491,46 @@ module top_fighter #(
     );
 
     // -------------------------------------------------------------------------
-    // Layer 3: Stepped Dusk Sky Gradient & Dark Tiled Floor
+    // Layer 3: Phase 5 BRAM Stage Background (with Skyline Parallax) & Stage FX
     // -------------------------------------------------------------------------
-    localparam [15:0] SKY_BAND_0  = 16'h0845; // Deep midnight indigo
-    localparam [15:0] SKY_BAND_1  = 16'h1867; // Dark twilight blue-violet
-    localparam [15:0] SKY_BAND_2  = 16'h28A9; // Twilight violet
-    localparam [15:0] SKY_BAND_3  = 16'h40EB; // Dusk purple
-    localparam [15:0] SKY_BAND_4  = 16'h612B; // Plum dusk
-    localparam [15:0] SKY_BAND_5  = 16'h8969; // Dusty rose
-    localparam [15:0] SKY_BAND_6  = 16'hB207; // Burnt dusk coral
-    localparam [15:0] SKY_BAND_7  = 16'hD325; // Warm sunset orange
-    localparam [15:0] SKY_BAND_8  = 16'hEC64; // Horizon amber glow
+    // Compute subtle +/-8 texel horizontal skyline parallax from fighter midpoint
+    wire [10:0] mid_sum      = {1'b0, p1_x} + {1'b0, p2_x};
+    wire signed [10:0] mid_delta = $signed({1'b0, mid_sum[10:1]}) - 11'sd288;
+    wire signed [4:0]  bg_pan_x  = mid_delta[9:5]; // Divide by 32 -> approx -8..+8
 
-    localparam [15:0] COL_FLOOR_LINE   = 16'h5ACB; // Subtle horizon/floor edge
-    localparam [15:0] COL_FLOOR_TILE_A = 16'h2125; // Dark slate tile A
-    localparam [15:0] COL_FLOOR_TILE_B = 16'h18C3; // Darker slate tile B
+    wire [15:0] bg_rgb;
 
-    reg [15:0] bg_rgb;
+    bg_rom #(
+        .MEM_FILE (BG_MEM_FILE)
+    ) u_bg_rom (
+        .clk        (clk_100mhz),
+        .pixel_x    (pixel_x),
+        .pixel_y    (pixel_y),
+        .parallax_x (bg_pan_x),
+        .bg_rgb     (bg_rgb)
+    );
 
-    always @(*) begin
-        if (pixel_y < FLOOR_Y) begin
-            if      (pixel_y < 10'd48)  bg_rgb = SKY_BAND_0;
-            else if (pixel_y < 10'd96)  bg_rgb = SKY_BAND_1;
-            else if (pixel_y < 10'd144) bg_rgb = SKY_BAND_2;
-            else if (pixel_y < 10'd192) bg_rgb = SKY_BAND_3;
-            else if (pixel_y < 10'd240) bg_rgb = SKY_BAND_4;
-            else if (pixel_y < 10'd280) bg_rgb = SKY_BAND_5;
-            else if (pixel_y < 10'd316) bg_rgb = SKY_BAND_6;
-            else if (pixel_y < 10'd350) bg_rgb = SKY_BAND_7;
-            else                        bg_rgb = SKY_BAND_8;
-        end else if (pixel_y < (FLOOR_Y + 10'd2)) begin
-            bg_rgb = COL_FLOOR_LINE;
-        end else begin
-            if (pixel_x[5] ^ pixel_y[4]) begin
-                bg_rgb = COL_FLOOR_TILE_A;
-            end else begin
-                bg_rgb = COL_FLOOR_TILE_B;
-            end
-        end
-    end
+    wire        shadow_active;
+    wire        petal_active;
+    wire [15:0] petal_rgb;
+
+    stage_fx u_stage_fx (
+        .clk           (clk_100mhz),
+        .rst_n         (rst_n),
+        .frame_tick    (frame_tick),
+        .pixel_x       (pixel_x),
+        .pixel_y       (pixel_y),
+        .p1_x          (p1_x),
+        .p1_y_bot      (p1_y_bot),
+        .p2_x          (p2_x),
+        .p2_y_bot      (p2_y_bot),
+        .shadow_active (shadow_active),
+        .petal_active  (petal_active),
+        .petal_rgb     (petal_rgb)
+    );
+
+    // Translucent darkened floor color for fighter drop-shadows
+    wire [15:0] bg_shadow_rgb = {1'b0, bg_rgb[15:12], 1'b0, bg_rgb[10:6], 1'b0, bg_rgb[4:1]};
 
     // -------------------------------------------------------------------------
     // Multi-Layer Priority Compositor
@@ -545,6 +562,10 @@ module top_fighter #(
             comp_rgb = p1_spr_rgb;
         end else if (p2_spr_active) begin
             comp_rgb = p2_spr_rgb;
+        end else if (petal_active) begin
+            comp_rgb = petal_rgb;
+        end else if (shadow_active) begin
+            comp_rgb = bg_shadow_rgb;
         end else begin
             comp_rgb = bg_rgb;
         end

@@ -1,18 +1,16 @@
 // =============================================================================
 // Module: sprite_renderer
 // Description:
-//   Combinational sprite coordinate mapper, animation frame selector,
-//   horizontal flipper, KO floor-rotation mapper, and 16-color RGB565 palette
-//   LUT for a single 32x64 (rendered 2x2 = 64x128) arcade fighter sprite.
+//   Combinational native 64x128 sprite coordinate mapper, animation frame
+//   selector (9 frames incl. Kick), horizontal flipper, KO floor-rotation
+//   mapper, and hitstun/KO color post-processor.
 // Target: NI/Digilent DSDB (Xilinx Zynq-7020, xc7z020clg484-1)
 // Standard: Synthesizable Verilog-2001
 // =============================================================================
 
 `timescale 1ns / 1ps
 
-module sprite_renderer #(
-    parameter IS_P2 = 0
-) (
+module sprite_renderer (
     input  wire [9:0]  pixel_x,
     input  wire [9:0]  pixel_y,
     input  wire [9:0]  fighter_x,     // Left edge of 64px hurtbox
@@ -22,9 +20,10 @@ module sprite_renderer #(
     input  wire        atk_is_kick,   // 1 = render Kick frame during ST_ATTACK
     input  wire [4:0]  anim_cnt,      // 60 Hz animation frame counter
     input  wire        hit_flash,     // 15 Hz hitstun strobe
-    // BRAM ROM interface
-    output wire [14:0] rom_addr,
-    input  wire [3:0]  rom_pix,       // 4-bit palette index (0 = transparent)
+    // BRAM ROM interface (native 64x128 x 9 frames -> 17-bit address)
+    output wire [16:0] rom_addr,
+    input  wire        rom_opaque,    // 1 = non-transparent pixel
+    input  wire [15:0] rom_rgb,       // RGB565 color from fighter palette ROM
     // Compositor output
     output wire        sprite_active,
     output reg  [15:0] sprite_rgb
@@ -40,7 +39,7 @@ module sprite_renderer #(
     localparam [2:0] ST_HITSTUN = 3'd6;
     localparam [2:0] ST_KO      = 3'd7;
 
-    // Animation Frame Indices in fighter_sprites.mem
+    // Animation Frame Indices in p1_sprites.mem / p2_sprites.mem
     localparam [3:0] FR_IDLE_0  = 4'd0;
     localparam [3:0] FR_IDLE_1  = 4'd1;
     localparam [3:0] FR_WALK_0  = 4'd2;
@@ -70,7 +69,7 @@ module sprite_renderer #(
     end
 
     // -------------------------------------------------------------------------
-    // Bounding Box & 2x2 Scaled Texel Addressing (with Horizontal Flip & KO Lay)
+    // Native 64x128 Bounding Box, Horizontal Flip & KO 90-Degree Floor Rotation
     // -------------------------------------------------------------------------
     wire is_ko = (state == ST_KO);
 
@@ -82,8 +81,8 @@ module sprite_renderer #(
 
     wire [9:0] norm_lx = pixel_x - fighter_x;
     wire [9:0] norm_ly = pixel_y - norm_y0;
-    wire [4:0] norm_sx = facing_right ? norm_lx[5:1] : (5'd31 - norm_lx[5:1]);
-    wire [5:0] norm_sy = norm_ly[6:1];
+    wire [5:0] norm_sx = facing_right ? norm_lx[5:0] : (6'd63 - norm_lx[5:0]);
+    wire [6:0] norm_sy = norm_ly[6:0];
 
     // KO box: fighter rotated 90 degrees onto back (128 wide x 64 tall on floor)
     wire [9:0] ko_x0 = (fighter_x >= 10'd32) ? (fighter_x - 10'd32) : 10'd0;
@@ -95,74 +94,25 @@ module sprite_renderer #(
 
     wire [9:0] ko_lx = pixel_x - ko_x0;
     wire [9:0] ko_ly = pixel_y - ko_y0;
-    // Map horizontal screen X -> sprite Y (head to feet), vertical Y -> sprite X
-    wire [5:0] ko_sy = facing_right ? ko_lx[6:1] : (6'd63 - ko_lx[6:1]);
-    wire [4:0] ko_sx = ko_ly[5:1];
+    wire [6:0] ko_sy = facing_right ? ko_lx[6:0] : (7'd127 - ko_lx[6:0]);
+    wire [5:0] ko_sx = ko_ly[5:0];
 
     wire       in_box = in_norm || in_ko;
-    wire [4:0] spr_x  = is_ko ? ko_sx : norm_sx;
-    wire [5:0] spr_y  = is_ko ? ko_sy : norm_sy;
+    wire [5:0] spr_x  = is_ko ? ko_sx : norm_sx;
+    wire [6:0] spr_y  = is_ko ? ko_sy : norm_sy;
 
     assign rom_addr      = {frame_id, spr_y, spr_x};
-    assign sprite_active = in_box && (rom_pix != 4'd0);
+    assign sprite_active = in_box && rom_opaque;
 
-    // -------------------------------------------------------------------------
-    // 16-Color RGB565 Fighter Palette LUT (P1 Cobalt/Cyan vs P2 Crimson/Gold)
-    // -------------------------------------------------------------------------
-    reg [15:0] pal_rgb;
-    always @(*) begin
-        if (IS_P2 == 0) begin
-            // Player 1: Cobalt Blue & Gold Martial Artist
-            case (rom_pix)
-                4'd1:    pal_rgb = 16'h1083; // Outline
-                4'd2:    pal_rgb = 16'h1190; // Gi dark blue
-                4'd3:    pal_rgb = 16'h231C; // Gi arcade blue
-                4'd4:    pal_rgb = 16'h5D1F; // Gi highlight
-                4'd5:    pal_rgb = 16'hFEE6; // Gold headband & belt
-                4'd6:    pal_rgb = 16'hC442; // Gold shadow
-                4'd7:    pal_rgb = 16'hB3CA; // Skin shadow
-                4'd8:    pal_rgb = 16'hF5B1; // Skin main
-                4'd9:    pal_rgb = 16'hFED7; // Skin highlight
-                4'd10:   pal_rgb = 16'h20E5; // Hair dark
-                4'd11:   pal_rgb = 16'h4A0C; // Hair highlight
-                4'd12:   pal_rgb = 16'hEF9F; // White hand wraps
-                4'd13:   pal_rgb = 16'h075F; // Cyan energy trim
-                4'd14:   pal_rgb = 16'h1929; // Pants / boots dark
-                4'd15:   pal_rgb = 16'hFFFF; // Pure white glint
-                default: pal_rgb = 16'h0000;
-            endcase
-        end else begin
-            // Player 2: Crimson Red & Gold Rival Fighter
-            case (rom_pix)
-                4'd1:    pal_rgb = 16'h1862; // Outline
-                4'd2:    pal_rgb = 16'h80A3; // Gi dark crimson
-                4'd3:    pal_rgb = 16'hD926; // Gi arcade red
-                4'd4:    pal_rgb = 16'hFB0B; // Gi highlight
-                4'd5:    pal_rgb = 16'hFE04; // Gold headband & belt
-                4'd6:    pal_rgb = 16'hBB61; // Gold shadow
-                4'd7:    pal_rgb = 16'hB389; // Skin shadow
-                4'd8:    pal_rgb = 16'hED70; // Skin main
-                4'd9:    pal_rgb = 16'hFE95; // Skin highlight
-                4'd10:   pal_rgb = 16'h18A3; // Hair dark
-                4'd11:   pal_rgb = 16'h51A7; // Hair highlight
-                4'd12:   pal_rgb = 16'hFF0F; // Gold gloves
-                4'd13:   pal_rgb = 16'hFBC3; // Fiery orange trim
-                4'd14:   pal_rgb = 16'h30A3; // Pants / boots dark
-                4'd15:   pal_rgb = 16'hFFFF; // Pure white glint
-                default: pal_rgb = 16'h0000;
-            endcase
-        end
-    end
-
-    // Apply hitstun white flash or KO dim tint
+    // Apply hitstun flash or KO dim tint
     always @(*) begin
         if ((state == ST_HITSTUN) && hit_flash) begin
             sprite_rgb = 16'hFFE0;
         end else if (is_ko) begin
             // Halve RGB565 brightness for defeated fighter
-            sprite_rgb = {1'b0, pal_rgb[15:12], 1'b0, pal_rgb[10:6], 1'b0, pal_rgb[4:1]};
+            sprite_rgb = {1'b0, rom_rgb[15:12], 1'b0, rom_rgb[10:6], 1'b0, rom_rgb[4:1]};
         end else begin
-            sprite_rgb = pal_rgb;
+            sprite_rgb = rom_rgb;
         end
     end
 

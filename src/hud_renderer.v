@@ -1,12 +1,16 @@
 // =============================================================================
 // Module: hud_renderer
 // Description:
-//   Pure combinational arcade HUD renderer (640x480, 16-bit RGB565).
+//   Pure combinational Neo-Tokyo / Twilight Arcade HUD renderer (640x480,
+//   16-bit RGB565) styled to match the twilight shrine & neon arcade stage.
 //   Draws:
-//     - P1 & P2 yellow/red health bars with 2px white borders at the top
-//       (HP range 0..100, draining toward the center timer like classic fighters)
-//     - Centered timer box with 2-digit 7-segment countdown display (00..99)
-//     - P1 & P2 bottom super-meter bars with 2px white borders
+//     - Chamfered, beveled P1 & P2 health bars with 3-band glossy gold fill,
+//       shaded crimson damage bar, subtle tick marks & P1/P2 neon accent bars
+//     - Chamfered neon cyan/magenta center timer badge with shadowed 7-seg
+//       digits (pulses urgent red-gold when <= 15s)
+//     - Chamfered neon-trimmed bottom super meters with 3-band energy gradient
+//       and pulsing gold glow when 100% ready
+//     - Center KO / TIME / P1 WINS / P2 WINS / DRAW arcade banner
 // Target: NI/Digilent DSDB (Xilinx Zynq-7020, xc7z020clg484-1)
 // Standard: Synthesizable Verilog-2001
 // =============================================================================
@@ -30,52 +34,86 @@ module hud_renderer (
 );
 
     // -------------------------------------------------------------------------
-    // RGB565 Color Palette
+    // Twilight Neon Arcade RGB565 Palette (matches background.png)
     // -------------------------------------------------------------------------
-    localparam [15:0] COL_WHITE      = 16'hFFFF; // Borders & accents
-    localparam [15:0] COL_HP_YELLOW  = 16'hFFE0; // Remaining HP fill
-    localparam [15:0] COL_HP_RED     = 16'hC800; // Lost HP / damage background
-    localparam [15:0] COL_TIMER_BG   = 16'h1084; // Dark navy timer box
-    localparam [15:0] COL_TIMER_DIG  = 16'hFEA0; // Bright gold timer digits
-    localparam [15:0] COL_SUPER_FILL = 16'h05FF; // Arcade cyan-blue super meter
-    localparam [15:0] COL_SUPER_MAX  = 16'hFFE0; // Glowing gold when super == 100
-    localparam [15:0] COL_SUPER_BG   = 16'h18E3; // Empty super meter background
-    localparam [15:0] COL_SUPER_TICK = 16'h4A69; // Subtle meter segment divider
-    localparam [15:0] COL_BANNER_BG  = 16'h1063; // Deep indigo KO banner fill
-    localparam [15:0] COL_BANNER_KO  = 16'hF800; // Arcade red KO title
-    localparam [15:0] COL_P1_TAG     = 16'h34DF; // Bright blue P1 win accent
-    localparam [15:0] COL_P2_TAG     = 16'hF9C7; // Bright red P2 win accent
+    localparam [15:0] COL_OUTLINE     = 16'h1043; // Deep twilight ink outline
+    localparam [15:0] COL_FRAME_HI    = 16'hEF7F; // Soft lavender-white highlight
+    localparam [15:0] COL_FRAME_GOLD  = 16'hFD84; // Warm lantern gold trim
+    localparam [15:0] COL_FRAME_DARK  = 16'h520A; // Twilight violet-bronze bevel
+
+    // Glossy 3-band health fill (sunlit gold -> rich gold -> warm amber)
+    localparam [15:0] COL_HP_HI       = 16'hFFF0;
+    localparam [15:0] COL_HP_MID      = 16'hFE00;
+    localparam [15:0] COL_HP_LO       = 16'hE440;
+    localparam [15:0] COL_HP_TICK     = 16'hB300; // Subtle gold segment tick
+
+    // Shaded lost-HP crimson fill
+    localparam [15:0] COL_DMG_HI      = 16'h8845;
+    localparam [15:0] COL_DMG_LO      = 16'h5023;
+
+    // P1 / P2 neon accent strips
+    localparam [15:0] COL_P1_NEON     = 16'h2E7F; // Electric arcade cyan-blue
+    localparam [15:0] COL_P2_NEON     = 16'hFA53; // Neon sakura-crimson
+
+    // Timer badge (matches "格闘 ARCADE" neon cyan + magenta sign)
+    localparam [15:0] COL_TMR_BG_HI   = 16'h18C7; // Deep twilight navy
+    localparam [15:0] COL_TMR_BG_LO   = 16'h1064; // Darker indigo lower half
+    localparam [15:0] COL_NEON_CYAN   = 16'h07FF; // Neon cyan border
+    localparam [15:0] COL_NEON_PINK   = 16'hF9F6; // Neon sakura-magenta border
+    localparam [15:0] COL_TMR_DIG     = 16'hFFE8; // Bright gold digits
+    localparam [15:0] COL_TMR_LOW     = 16'hFA66; // Urgent coral-red digits (<=15s)
+    localparam [15:0] COL_TMR_SHAD    = 16'h0822; // Digit drop-shadow
+
+    // Super meter 3-band neon energy gradient
+    localparam [15:0] COL_SUP_HI      = 16'h8FFF; // Bright aqua-white sheen
+    localparam [15:0] COL_SUP_MID     = 16'h06FF; // Vivid neon cyan
+    localparam [15:0] COL_SUP_LO      = 16'h03D8; // Deep electric blue
+    localparam [15:0] COL_SUP_MAX_HI  = 16'hFFFF; // Ready super white-gold sheen
+    localparam [15:0] COL_SUP_MAX_MID = 16'hFFE0; // Ready super bright gold
+    localparam [15:0] COL_SUP_MAX_LO  = 16'hFA00; // Ready super amber
+    localparam [15:0] COL_SUP_BG_HI   = 16'h18A6; // Dark twilight empty gauge
+    localparam [15:0] COL_SUP_BG_LO   = 16'h1043;
+    localparam [15:0] COL_SUP_TICK    = 16'h52CE; // Twilight violet divider
+
+    // Banner colors
+    localparam [15:0] COL_BANNER_BG   = 16'h1064;
+    localparam [15:0] COL_BANNER_KO   = 16'hF9A6;
+    localparam [15:0] COL_WHITE       = 16'hFFFF;
 
     // -------------------------------------------------------------------------
     // HUD Layout Coordinates (640x480)
     // -------------------------------------------------------------------------
-    // Top Health Bars: outer width 204 (inner 200), outer height 24 (inner 20)
-    localparam [9:0] HP_OUT_Y0     = 10'd24;
-    localparam [9:0] HP_OUT_Y1     = 10'd48;
+    // Top Health Bars: outer [22..49], inner [26..45] (200x20 inner)
+    localparam [9:0] HP_OUT_Y0     = 10'd22;
+    localparam [9:0] HP_OUT_Y1     = 10'd50;
     localparam [9:0] HP_IN_Y0      = 10'd26;
     localparam [9:0] HP_IN_Y1      = 10'd46;
 
-    localparam [9:0] P1_HP_OUT_X0  = 10'd40;
-    localparam [9:0] P1_HP_OUT_X1  = 10'd244;
+    localparam [9:0] P1_HP_OUT_X0  = 10'd38;
+    localparam [9:0] P1_HP_OUT_X1  = 10'd246;
     localparam [9:0] P1_HP_IN_X0   = 10'd42;
     localparam [9:0] P1_HP_IN_X1   = 10'd242;
 
-    localparam [9:0] P2_HP_OUT_X0  = 10'd396;
-    localparam [9:0] P2_HP_OUT_X1  = 10'd600;
+    localparam [9:0] P2_HP_OUT_X0  = 10'd394;
+    localparam [9:0] P2_HP_OUT_X1  = 10'd602;
     localparam [9:0] P2_HP_IN_X0   = 10'd398;
     localparam [9:0] P2_HP_IN_X1   = 10'd598;
 
-    // Centered Timer Box: x in [290..349] (60px), y in [18..53] (36px)
-    localparam [9:0] TMR_OUT_X0    = 10'd290;
-    localparam [9:0] TMR_OUT_X1    = 10'd350;
-    localparam [9:0] TMR_OUT_Y0    = 10'd18;
-    localparam [9:0] TMR_OUT_Y1    = 10'd54;
-    localparam [9:0] TMR_IN_X0     = 10'd292;
-    localparam [9:0] TMR_IN_X1     = 10'd348;
-    localparam [9:0] TMR_IN_Y0     = 10'd20;
-    localparam [9:0] TMR_IN_Y1     = 10'd52;
+    // Neon accent underline beneath each HP bar
+    localparam [9:0] ACC_Y0        = 10'd51;
+    localparam [9:0] ACC_Y1        = 10'd54;
 
-    // Timer 7-segment digit boxes (16x24 each)
+    // Centered Neon Timer Badge: x in [286..353] (68px), y in [14..57] (44px)
+    localparam [9:0] TMR_OUT_X0    = 10'd286;
+    localparam [9:0] TMR_OUT_X1    = 10'd354;
+    localparam [9:0] TMR_OUT_Y0    = 10'd14;
+    localparam [9:0] TMR_OUT_Y1    = 10'd58;
+    localparam [9:0] TMR_IN_X0     = 10'd290;
+    localparam [9:0] TMR_IN_X1     = 10'd350;
+    localparam [9:0] TMR_IN_Y0     = 10'd18;
+    localparam [9:0] TMR_IN_Y1     = 10'd54;
+
+    // Timer 7-segment digit boxes (16x24 each, centered inside badge)
     localparam [9:0] DIG_TENS_X0   = 10'd300;
     localparam [9:0] DIG_TENS_X1   = 10'd316;
     localparam [9:0] DIG_ONES_X0   = 10'd324;
@@ -83,19 +121,19 @@ module hud_renderer (
     localparam [9:0] DIG_Y0        = 10'd24;
     localparam [9:0] DIG_Y1        = 10'd48;
 
-    // Bottom Super-Meter Bars: outer width 164 (inner 160), outer height 18 (inner 14)
-    localparam [9:0] SUP_OUT_Y0    = 10'd438;
-    localparam [9:0] SUP_OUT_Y1    = 10'd456;
-    localparam [9:0] SUP_IN_Y0     = 10'd440;
+    // Bottom Super-Meter Bars: outer [435..458], inner [439..454] (160x15 inner)
+    localparam [9:0] SUP_OUT_Y0    = 10'd435;
+    localparam [9:0] SUP_OUT_Y1    = 10'd458;
+    localparam [9:0] SUP_IN_Y0     = 10'd439;
     localparam [9:0] SUP_IN_Y1     = 10'd454;
 
-    localparam [9:0] P1_SUP_OUT_X0 = 10'd40;
-    localparam [9:0] P1_SUP_OUT_X1 = 10'd204;
+    localparam [9:0] P1_SUP_OUT_X0 = 10'd38;
+    localparam [9:0] P1_SUP_OUT_X1 = 10'd206;
     localparam [9:0] P1_SUP_IN_X0  = 10'd42;
     localparam [9:0] P1_SUP_IN_X1  = 10'd202;
 
-    localparam [9:0] P2_SUP_OUT_X0 = 10'd436;
-    localparam [9:0] P2_SUP_OUT_X1 = 10'd600;
+    localparam [9:0] P2_SUP_OUT_X0 = 10'd434;
+    localparam [9:0] P2_SUP_OUT_X1 = 10'd602;
     localparam [9:0] P2_SUP_IN_X0  = 10'd438;
     localparam [9:0] P2_SUP_IN_X1  = 10'd598;
 
@@ -110,12 +148,12 @@ module hud_renderer (
     wire       p2_sup_ready   = (p2_sup_clamped >= 8'd100);
 
     // -------------------------------------------------------------------------
-    // Center KO / Victory Banner (x in [188..451], y in [156..243])
+    // Center KO / Victory Banner (x in [186..453], y in [154..245])
     // -------------------------------------------------------------------------
-    localparam [9:0] BAN_OUT_X0 = 10'd188;
-    localparam [9:0] BAN_OUT_X1 = 10'd452;
-    localparam [9:0] BAN_OUT_Y0 = 10'd156;
-    localparam [9:0] BAN_OUT_Y1 = 10'd244;
+    localparam [9:0] BAN_OUT_X0 = 10'd186;
+    localparam [9:0] BAN_OUT_X1 = 10'd454;
+    localparam [9:0] BAN_OUT_Y0 = 10'd154;
+    localparam [9:0] BAN_OUT_Y1 = 10'd246;
     localparam [9:0] BAN_IN_X0  = 10'd192;
     localparam [9:0] BAN_IN_X1  = 10'd448;
     localparam [9:0] BAN_IN_Y0  = 10'd160;
@@ -243,31 +281,49 @@ module hud_renderer (
                         default: font5x7_row = 5'b10001;
                     endcase
                 end
-                default: font5x7_row = 5'b00000; // Space
+                default: font5x7_row = 5'b00000;
             endcase
         end
     endfunction
 
-    // Banner text geometry: 8-char grid, 4x4 scaled pixels per font dot
-    // Each character cell = 24 px wide (5*4=20 glyph + 4 gap), 28 px tall (7*4)
-    // Top line:    y in [168..195], x in [224..415] (8 cells * 24 = 192 px, centered)
-    // Bottom line: y in [204..231], x in [224..415]
-    wire in_ban_out = round_over &&
-                      (pixel_x >= BAN_OUT_X0) && (pixel_x < BAN_OUT_X1) &&
-                      (pixel_y >= BAN_OUT_Y0) && (pixel_y < BAN_OUT_Y1);
-    wire in_ban_in  = round_over &&
-                      (pixel_x >= BAN_IN_X0)  && (pixel_x < BAN_IN_X1) &&
-                      (pixel_y >= BAN_IN_Y0)  && (pixel_y < BAN_IN_Y1);
+    // Chamfer helper: clips 2x2 corner pixels for sleek arcade badges
+    function is_corner_cut;
+        input [9:0] x;
+        input [9:0] y;
+        input [9:0] x0;
+        input [9:0] x1;
+        input [9:0] y0;
+        input [9:0] y1;
+        reg [9:0] dx_l, dx_r, dy_t, dy_b;
+        begin
+            dx_l = x - x0;
+            dx_r = (x1 - 10'd1) - x;
+            dy_t = y - y0;
+            dy_b = (y1 - 10'd1) - y;
+            is_corner_cut = ((dx_l + dy_t) < 10'd3) ||
+                            ((dx_r + dy_t) < 10'd3) ||
+                            ((dx_l + dy_b) < 10'd3) ||
+                            ((dx_r + dy_b) < 10'd3);
+        end
+    endfunction
+
+    // Banner text geometry
+    wire in_ban_rect = round_over &&
+                       (pixel_x >= BAN_OUT_X0) && (pixel_x < BAN_OUT_X1) &&
+                       (pixel_y >= BAN_OUT_Y0) && (pixel_y < BAN_OUT_Y1);
+    wire in_ban_out  = in_ban_rect && !is_corner_cut(pixel_x, pixel_y, BAN_OUT_X0, BAN_OUT_X1, BAN_OUT_Y0, BAN_OUT_Y1);
+    wire in_ban_in   = round_over &&
+                       (pixel_x >= BAN_IN_X0)  && (pixel_x < BAN_IN_X1) &&
+                       (pixel_y >= BAN_IN_Y0)  && (pixel_y < BAN_IN_Y1);
 
     wire in_ban_row0 = in_ban_in && (pixel_x >= 10'd224) && (pixel_x < 10'd416) &&
                        (pixel_y >= 10'd168) && (pixel_y < 10'd196);
     wire in_ban_row1 = in_ban_in && (pixel_x >= 10'd224) && (pixel_x < 10'd416) &&
                        (pixel_y >= 10'd204) && (pixel_y < 10'd232);
 
-    wire [9:0] ban_dx = pixel_x - 10'd224; // 0..191
+    wire [9:0] ban_dx = pixel_x - 10'd224;
     wire [9:0] ban_dy = in_ban_row0 ? (pixel_y - 10'd168) : (pixel_y - 10'd204);
 
-    // Divide ban_dx by 24 without a divider
     reg [2:0] ban_cell;
     reg [9:0] ban_cx;
     always @(*) begin
@@ -286,7 +342,6 @@ module hud_renderer (
         ban_ch = 5'd0;
         if (in_ban_row0) begin
             if (is_timeout) begin
-                // "  TIME  "
                 case (ban_cell)
                     3'd2: ban_ch = 5'd3; // T
                     3'd3: ban_ch = 5'd4; // I
@@ -295,7 +350,6 @@ module hud_renderer (
                     default: ban_ch = 5'd0;
                 endcase
             end else begin
-                // "   KO   "
                 case (ban_cell)
                     3'd3: ban_ch = 5'd1; // K
                     3'd4: ban_ch = 5'd2; // O
@@ -304,7 +358,6 @@ module hud_renderer (
             end
         end else if (in_ban_row1) begin
             if (winner == 2'd1) begin
-                // "P1 WINS "
                 case (ban_cell)
                     3'd0: ban_ch = 5'd7;  // P
                     3'd1: ban_ch = 5'd8;  // 1
@@ -315,7 +368,6 @@ module hud_renderer (
                     default: ban_ch = 5'd0;
                 endcase
             end else if (winner == 2'd2) begin
-                // "P2 WINS "
                 case (ban_cell)
                     3'd0: ban_ch = 5'd7;  // P
                     3'd1: ban_ch = 5'd9;  // 2
@@ -326,7 +378,6 @@ module hud_renderer (
                     default: ban_ch = 5'd0;
                 endcase
             end else begin
-                // "  DRAW  "
                 case (ban_cell)
                     3'd2: ban_ch = 5'd13; // D
                     3'd3: ban_ch = 5'd14; // R
@@ -338,8 +389,8 @@ module hud_renderer (
         end
     end
 
-    wire [2:0] font_col  = ban_cx[4:2]; // 0..4 (col 5 is 4px gap)
-    wire [2:0] font_row  = ban_dy[4:2]; // 0..6
+    wire [2:0] font_col  = ban_cx[4:2];
+    wire [2:0] font_row  = ban_dy[4:2];
     wire [4:0] font_bits = font5x7_row(ban_ch, font_row);
     wire       ban_px_on = (in_ban_row0 || in_ban_row1) && (font_col < 3'd5) &&
                            font_bits[3'd4 - font_col];
@@ -362,42 +413,31 @@ module hud_renderer (
 
     always @(*) begin
         if (timer_clamped >= 7'd90) begin
-            timer_tens      = 4'd9;
-            timer_ones_full = timer_clamped - 7'd90;
+            timer_tens = 4'd9; timer_ones_full = timer_clamped - 7'd90;
         end else if (timer_clamped >= 7'd80) begin
-            timer_tens      = 4'd8;
-            timer_ones_full = timer_clamped - 7'd80;
+            timer_tens = 4'd8; timer_ones_full = timer_clamped - 7'd80;
         end else if (timer_clamped >= 7'd70) begin
-            timer_tens      = 4'd7;
-            timer_ones_full = timer_clamped - 7'd70;
+            timer_tens = 4'd7; timer_ones_full = timer_clamped - 7'd70;
         end else if (timer_clamped >= 7'd60) begin
-            timer_tens      = 4'd6;
-            timer_ones_full = timer_clamped - 7'd60;
+            timer_tens = 4'd6; timer_ones_full = timer_clamped - 7'd60;
         end else if (timer_clamped >= 7'd50) begin
-            timer_tens      = 4'd5;
-            timer_ones_full = timer_clamped - 7'd50;
+            timer_tens = 4'd5; timer_ones_full = timer_clamped - 7'd50;
         end else if (timer_clamped >= 7'd40) begin
-            timer_tens      = 4'd4;
-            timer_ones_full = timer_clamped - 7'd40;
+            timer_tens = 4'd4; timer_ones_full = timer_clamped - 7'd40;
         end else if (timer_clamped >= 7'd30) begin
-            timer_tens      = 4'd3;
-            timer_ones_full = timer_clamped - 7'd30;
+            timer_tens = 4'd3; timer_ones_full = timer_clamped - 7'd30;
         end else if (timer_clamped >= 7'd20) begin
-            timer_tens      = 4'd2;
-            timer_ones_full = timer_clamped - 7'd20;
+            timer_tens = 4'd2; timer_ones_full = timer_clamped - 7'd20;
         end else if (timer_clamped >= 7'd10) begin
-            timer_tens      = 4'd1;
-            timer_ones_full = timer_clamped - 7'd10;
+            timer_tens = 4'd1; timer_ones_full = timer_clamped - 7'd10;
         end else begin
-            timer_tens      = 4'd0;
-            timer_ones_full = timer_clamped;
+            timer_tens = 4'd0; timer_ones_full = timer_clamped;
         end
     end
 
     // -------------------------------------------------------------------------
-    // 7-Segment Digit Helper Functions (16x24 pixel glyph)
+    // 7-Segment Digit Helper Functions (16x24 pixel glyph + 2px shadow)
     // -------------------------------------------------------------------------
-    // Returns {a, b, c, d, e, f, g} active-high segment mask
     function [6:0] seg7_mask;
         input [3:0] digit;
         begin
@@ -435,46 +475,83 @@ module hud_renderer (
         end
     endfunction
 
-    // Local coordinates inside tens and ones digit boxes
-    wire in_tens_dig = (pixel_x >= DIG_TENS_X0) && (pixel_x < DIG_TENS_X1) &&
-                       (pixel_y >= DIG_Y0)      && (pixel_y < DIG_Y1);
-    wire in_ones_dig = (pixel_x >= DIG_ONES_X0) && (pixel_x < DIG_ONES_X1) &&
-                       (pixel_y >= DIG_Y0)      && (pixel_y < DIG_Y1);
+    wire in_tens_dig  = (pixel_x >= DIG_TENS_X0) && (pixel_x < DIG_TENS_X1) &&
+                        (pixel_y >= DIG_Y0)      && (pixel_y < DIG_Y1);
+    wire in_ones_dig  = (pixel_x >= DIG_ONES_X0) && (pixel_x < DIG_ONES_X1) &&
+                        (pixel_y >= DIG_Y0)      && (pixel_y < DIG_Y1);
+
+    wire in_tens_sh   = (pixel_x >= (DIG_TENS_X0 + 10'd2)) && (pixel_x < (DIG_TENS_X1 + 10'd2)) &&
+                        (pixel_y >= (DIG_Y0 + 10'd2))      && (pixel_y < (DIG_Y1 + 10'd2));
+    wire in_ones_sh   = (pixel_x >= (DIG_ONES_X0 + 10'd2)) && (pixel_x < (DIG_ONES_X1 + 10'd2)) &&
+                        (pixel_y >= (DIG_Y0 + 10'd2))      && (pixel_y < (DIG_Y1 + 10'd2));
 
     wire [9:0] tens_lx_full = pixel_x - DIG_TENS_X0;
     wire [9:0] ones_lx_full = pixel_x - DIG_ONES_X0;
     wire [9:0] dig_ly_full  = pixel_y - DIG_Y0;
 
+    wire [9:0] tens_sx_full = pixel_x - (DIG_TENS_X0 + 10'd2);
+    wire [9:0] ones_sx_full = pixel_x - (DIG_ONES_X0 + 10'd2);
+    wire [9:0] dig_sy_full  = pixel_y - (DIG_Y0 + 10'd2);
+
     wire tens_px_on = in_tens_dig && seg7_pixel_on(timer_tens, tens_lx_full[4:0], dig_ly_full[4:0]);
     wire ones_px_on = in_ones_dig && seg7_pixel_on(timer_ones, ones_lx_full[4:0], dig_ly_full[4:0]);
+    wire dig_sh_on  = (in_tens_sh && seg7_pixel_on(timer_tens, tens_sx_full[4:0], dig_sy_full[4:0])) ||
+                      (in_ones_sh && seg7_pixel_on(timer_ones, ones_sx_full[4:0], dig_sy_full[4:0]));
+
+    wire timer_urgent = (timer_clamped <= 7'd15) && flash_bit;
 
     // -------------------------------------------------------------------------
-    // Region Decode Wires
+    // Region Decode Wires (with chamfered corners)
     // -------------------------------------------------------------------------
-    wire in_p1_hp_out  = (pixel_x >= P1_HP_OUT_X0)  && (pixel_x < P1_HP_OUT_X1) &&
-                         (pixel_y >= HP_OUT_Y0)     && (pixel_y < HP_OUT_Y1);
-    wire in_p1_hp_in   = (pixel_x >= P1_HP_IN_X0)   && (pixel_x < P1_HP_IN_X1) &&
-                         (pixel_y >= HP_IN_Y0)      && (pixel_y < HP_IN_Y1);
+    wire in_p1_hp_rect = (pixel_x >= P1_HP_OUT_X0) && (pixel_x < P1_HP_OUT_X1) &&
+                         (pixel_y >= HP_OUT_Y0)    && (pixel_y < HP_OUT_Y1);
+    wire in_p1_hp_out  = in_p1_hp_rect && !is_corner_cut(pixel_x, pixel_y, P1_HP_OUT_X0, P1_HP_OUT_X1, HP_OUT_Y0, HP_OUT_Y1);
+    wire in_p1_hp_in   = (pixel_x >= P1_HP_IN_X0)  && (pixel_x < P1_HP_IN_X1) &&
+                         (pixel_y >= HP_IN_Y0)     && (pixel_y < HP_IN_Y1);
 
-    wire in_p2_hp_out  = (pixel_x >= P2_HP_OUT_X0)  && (pixel_x < P2_HP_OUT_X1) &&
-                         (pixel_y >= HP_OUT_Y0)     && (pixel_y < HP_OUT_Y1);
-    wire in_p2_hp_in   = (pixel_x >= P2_HP_IN_X0)   && (pixel_x < P2_HP_IN_X1) &&
-                         (pixel_y >= HP_IN_Y0)      && (pixel_y < HP_IN_Y1);
+    wire in_p2_hp_rect = (pixel_x >= P2_HP_OUT_X0) && (pixel_x < P2_HP_OUT_X1) &&
+                         (pixel_y >= HP_OUT_Y0)    && (pixel_y < HP_OUT_Y1);
+    wire in_p2_hp_out  = in_p2_hp_rect && !is_corner_cut(pixel_x, pixel_y, P2_HP_OUT_X0, P2_HP_OUT_X1, HP_OUT_Y0, HP_OUT_Y1);
+    wire in_p2_hp_in   = (pixel_x >= P2_HP_IN_X0)  && (pixel_x < P2_HP_IN_X1) &&
+                         (pixel_y >= HP_IN_Y0)     && (pixel_y < HP_IN_Y1);
 
-    wire in_tmr_out    = (pixel_x >= TMR_OUT_X0)    && (pixel_x < TMR_OUT_X1) &&
-                         (pixel_y >= TMR_OUT_Y0)    && (pixel_y < TMR_OUT_Y1);
-    wire in_tmr_in     = (pixel_x >= TMR_IN_X0)     && (pixel_x < TMR_IN_X1) &&
-                         (pixel_y >= TMR_IN_Y0)     && (pixel_y < TMR_IN_Y1);
+    wire in_p1_acc     = (pixel_x >= (P1_HP_OUT_X0 + 10'd6)) && (pixel_x < (P1_HP_OUT_X1 - 10'd6)) &&
+                         (pixel_y >= ACC_Y0)                 && (pixel_y < ACC_Y1);
+    wire in_p2_acc     = (pixel_x >= (P2_HP_OUT_X0 + 10'd6)) && (pixel_x < (P2_HP_OUT_X1 - 10'd6)) &&
+                         (pixel_y >= ACC_Y0)                 && (pixel_y < ACC_Y1);
 
-    wire in_p1_sup_out = (pixel_x >= P1_SUP_OUT_X0) && (pixel_x < P1_SUP_OUT_X1) &&
-                         (pixel_y >= SUP_OUT_Y0)    && (pixel_y < SUP_OUT_Y1);
-    wire in_p1_sup_in  = (pixel_x >= P1_SUP_IN_X0)  && (pixel_x < P1_SUP_IN_X1) &&
-                         (pixel_y >= SUP_IN_Y0)     && (pixel_y < SUP_IN_Y1);
+    wire in_tmr_rect   = (pixel_x >= TMR_OUT_X0) && (pixel_x < TMR_OUT_X1) &&
+                         (pixel_y >= TMR_OUT_Y0) && (pixel_y < TMR_OUT_Y1);
+    wire in_tmr_out    = in_tmr_rect && !is_corner_cut(pixel_x, pixel_y, TMR_OUT_X0, TMR_OUT_X1, TMR_OUT_Y0, TMR_OUT_Y1);
+    wire in_tmr_in     = (pixel_x >= TMR_IN_X0)  && (pixel_x < TMR_IN_X1) &&
+                         (pixel_y >= TMR_IN_Y0)  && (pixel_y < TMR_IN_Y1);
 
-    wire in_p2_sup_out = (pixel_x >= P2_SUP_OUT_X0) && (pixel_x < P2_SUP_OUT_X1) &&
-                         (pixel_y >= SUP_OUT_Y0)    && (pixel_y < SUP_OUT_Y1);
-    wire in_p2_sup_in  = (pixel_x >= P2_SUP_IN_X0)  && (pixel_x < P2_SUP_IN_X1) &&
-                         (pixel_y >= SUP_IN_Y0)     && (pixel_y < SUP_IN_Y1);
+    wire in_p1_sup_rect = (pixel_x >= P1_SUP_OUT_X0) && (pixel_x < P1_SUP_OUT_X1) &&
+                          (pixel_y >= SUP_OUT_Y0)    && (pixel_y < SUP_OUT_Y1);
+    wire in_p1_sup_out  = in_p1_sup_rect && !is_corner_cut(pixel_x, pixel_y, P1_SUP_OUT_X0, P1_SUP_OUT_X1, SUP_OUT_Y0, SUP_OUT_Y1);
+    wire in_p1_sup_in   = (pixel_x >= P1_SUP_IN_X0)  && (pixel_x < P1_SUP_IN_X1) &&
+                          (pixel_y >= SUP_IN_Y0)     && (pixel_y < SUP_IN_Y1);
+
+    wire in_p2_sup_rect = (pixel_x >= P2_SUP_OUT_X0) && (pixel_x < P2_SUP_OUT_X1) &&
+                          (pixel_y >= SUP_OUT_Y0)    && (pixel_y < SUP_OUT_Y1);
+    wire in_p2_sup_out  = in_p2_sup_rect && !is_corner_cut(pixel_x, pixel_y, P2_SUP_OUT_X0, P2_SUP_OUT_X1, SUP_OUT_Y0, SUP_OUT_Y1);
+    wire in_p2_sup_in   = (pixel_x >= P2_SUP_IN_X0)  && (pixel_x < P2_SUP_IN_X1) &&
+                          (pixel_y >= SUP_IN_Y0)     && (pixel_y < SUP_IN_Y1);
+
+    // Glossy 3-band vertical gradient colors
+    wire [15:0] hp_grad_rgb  = (pixel_y < (HP_IN_Y0 + 10'd5))  ? COL_HP_HI  :
+                               (pixel_y < (HP_IN_Y0 + 10'd14)) ? COL_HP_MID : COL_HP_LO;
+    wire [15:0] dmg_grad_rgb = (pixel_y < (HP_IN_Y0 + 10'd10)) ? COL_DMG_HI : COL_DMG_LO;
+
+    wire [15:0] sup_norm_rgb = (pixel_y < (SUP_IN_Y0 + 10'd4))  ? COL_SUP_HI  :
+                               (pixel_y < (SUP_IN_Y0 + 10'd10)) ? COL_SUP_MID : COL_SUP_LO;
+    wire [15:0] sup_max_rgb  = (pixel_y < (SUP_IN_Y0 + 10'd4))  ? COL_SUP_MAX_HI  :
+                               (pixel_y < (SUP_IN_Y0 + 10'd10)) ? COL_SUP_MAX_MID : COL_SUP_MAX_LO;
+    wire [15:0] sup_bg_rgb   = (pixel_y < (SUP_IN_Y0 + 10'd7))  ? COL_SUP_BG_HI : COL_SUP_BG_LO;
+
+    // Subtle 25% tick markers inside HP bars
+    wire p1_hp_tick = (pixel_x == 10'd92)  || (pixel_x == 10'd142) || (pixel_x == 10'd192);
+    wire p2_hp_tick = (pixel_x == 10'd448) || (pixel_x == 10'd498) || (pixel_x == 10'd548);
 
     // -------------------------------------------------------------------------
     // Combinational HUD Pixel Output
@@ -486,64 +563,118 @@ module hud_renderer (
         if (in_p1_hp_out) begin
             hud_active = 1'b1;
             if (!in_p1_hp_in) begin
-                hud_rgb = COL_WHITE;
+                // Outer 1px ink outline + beveled gold/bronze arcade frame
+                if ((pixel_y == HP_OUT_Y0) || (pixel_y == (HP_OUT_Y1 - 10'd1)) ||
+                    (pixel_x == P1_HP_OUT_X0) || (pixel_x == (P1_HP_OUT_X1 - 10'd1)))
+                    hud_rgb = COL_OUTLINE;
+                else if (pixel_y < (HP_OUT_Y0 + 10'd3))
+                    hud_rgb = COL_FRAME_HI;
+                else if (pixel_y >= (HP_OUT_Y1 - 10'd3))
+                    hud_rgb = COL_FRAME_DARK;
+                else
+                    hud_rgb = COL_FRAME_GOLD;
             end else if (pixel_x >= (P1_HP_IN_X1 - p1_fill_w)) begin
-                // P1 health fills outward from center (right to left)
-                hud_rgb = COL_HP_YELLOW;
+                hud_rgb = p1_hp_tick ? COL_HP_TICK : hp_grad_rgb;
             end else begin
-                hud_rgb = COL_HP_RED;
+                hud_rgb = dmg_grad_rgb;
             end
         end else if (in_p2_hp_out) begin
             hud_active = 1'b1;
             if (!in_p2_hp_in) begin
-                hud_rgb = COL_WHITE;
+                if ((pixel_y == HP_OUT_Y0) || (pixel_y == (HP_OUT_Y1 - 10'd1)) ||
+                    (pixel_x == P2_HP_OUT_X0) || (pixel_x == (P2_HP_OUT_X1 - 10'd1)))
+                    hud_rgb = COL_OUTLINE;
+                else if (pixel_y < (HP_OUT_Y0 + 10'd3))
+                    hud_rgb = COL_FRAME_HI;
+                else if (pixel_y >= (HP_OUT_Y1 - 10'd3))
+                    hud_rgb = COL_FRAME_DARK;
+                else
+                    hud_rgb = COL_FRAME_GOLD;
             end else if (pixel_x < (P2_HP_IN_X0 + p2_fill_w)) begin
-                // P2 health fills outward from center (left to right)
-                hud_rgb = COL_HP_YELLOW;
+                hud_rgb = p2_hp_tick ? COL_HP_TICK : hp_grad_rgb;
             end else begin
-                hud_rgb = COL_HP_RED;
+                hud_rgb = dmg_grad_rgb;
             end
+        end else if (in_p1_acc) begin
+            hud_active = 1'b1;
+            hud_rgb    = (pixel_y == (ACC_Y1 - 10'd1)) ? COL_OUTLINE : COL_P1_NEON;
+        end else if (in_p2_acc) begin
+            hud_active = 1'b1;
+            hud_rgb    = (pixel_y == (ACC_Y1 - 10'd1)) ? COL_OUTLINE : COL_P2_NEON;
         end else if (in_tmr_out) begin
             hud_active = 1'b1;
             if (!in_tmr_in) begin
-                hud_rgb = COL_WHITE;
+                // Neon cyan upper rim + sakura-magenta lower rim (matches ARCADE sign)
+                if ((pixel_y == TMR_OUT_Y0) || (pixel_y == (TMR_OUT_Y1 - 10'd1)) ||
+                    (pixel_x == TMR_OUT_X0) || (pixel_x == (TMR_OUT_X1 - 10'd1)))
+                    hud_rgb = COL_OUTLINE;
+                else if (pixel_y < 10'd36)
+                    hud_rgb = COL_NEON_CYAN;
+                else
+                    hud_rgb = COL_NEON_PINK;
             end else if (tens_px_on || ones_px_on) begin
-                hud_rgb = COL_TIMER_DIG;
+                hud_rgb = timer_urgent ? COL_TMR_LOW : COL_TMR_DIG;
+            end else if (dig_sh_on) begin
+                hud_rgb = COL_TMR_SHAD;
             end else begin
-                hud_rgb = COL_TIMER_BG;
+                hud_rgb = (pixel_y < 10'd36) ? COL_TMR_BG_HI : COL_TMR_BG_LO;
             end
         end else if (in_p1_sup_out) begin
             hud_active = 1'b1;
             if (!in_p1_sup_in) begin
-                hud_rgb = (p1_sup_ready && flash_bit) ? COL_SUPER_MAX : COL_WHITE;
+                if ((pixel_y == SUP_OUT_Y0) || (pixel_y == (SUP_OUT_Y1 - 10'd1)) ||
+                    (pixel_x == P1_SUP_OUT_X0) || (pixel_x == (P1_SUP_OUT_X1 - 10'd1)))
+                    hud_rgb = COL_OUTLINE;
+                else if (p1_sup_ready && flash_bit)
+                    hud_rgb = COL_SUP_MAX_MID;
+                else if (pixel_y < (SUP_OUT_Y0 + 10'd3))
+                    hud_rgb = COL_NEON_CYAN;
+                else
+                    hud_rgb = COL_P1_NEON;
             end else if ((pixel_x == 10'd82) || (pixel_x == 10'd122) || (pixel_x == 10'd162)) begin
-                hud_rgb = COL_SUPER_TICK;
+                hud_rgb = COL_SUP_TICK;
             end else if (pixel_x < (P1_SUP_IN_X0 + p1_sup_fill_w)) begin
-                hud_rgb = (p1_sup_ready && flash_bit) ? COL_SUPER_MAX : COL_SUPER_FILL;
+                hud_rgb = (p1_sup_ready && flash_bit) ? sup_max_rgb : sup_norm_rgb;
             end else begin
-                hud_rgb = COL_SUPER_BG;
+                hud_rgb = sup_bg_rgb;
             end
         end else if (in_p2_sup_out) begin
             hud_active = 1'b1;
             if (!in_p2_sup_in) begin
-                hud_rgb = (p2_sup_ready && flash_bit) ? COL_SUPER_MAX : COL_WHITE;
+                if ((pixel_y == SUP_OUT_Y0) || (pixel_y == (SUP_OUT_Y1 - 10'd1)) ||
+                    (pixel_x == P2_SUP_OUT_X0) || (pixel_x == (P2_SUP_OUT_X1 - 10'd1)))
+                    hud_rgb = COL_OUTLINE;
+                else if (p2_sup_ready && flash_bit)
+                    hud_rgb = COL_SUP_MAX_MID;
+                else if (pixel_y < (SUP_OUT_Y0 + 10'd3))
+                    hud_rgb = COL_NEON_PINK;
+                else
+                    hud_rgb = COL_P2_NEON;
             end else if ((pixel_x == 10'd478) || (pixel_x == 10'd518) || (pixel_x == 10'd558)) begin
-                hud_rgb = COL_SUPER_TICK;
+                hud_rgb = COL_SUP_TICK;
             end else if (pixel_x >= (P2_SUP_IN_X1 - p2_sup_fill_w)) begin
-                hud_rgb = (p2_sup_ready && flash_bit) ? COL_SUPER_MAX : COL_SUPER_FILL;
+                hud_rgb = (p2_sup_ready && flash_bit) ? sup_max_rgb : sup_norm_rgb;
             end else begin
-                hud_rgb = COL_SUPER_BG;
+                hud_rgb = sup_bg_rgb;
             end
         end else if (in_ban_out) begin
             hud_active = 1'b1;
             if (!in_ban_in) begin
-                hud_rgb = flash_bit ? COL_SUPER_MAX : COL_WHITE;
+                if ((pixel_y == BAN_OUT_Y0) || (pixel_y == (BAN_OUT_Y1 - 10'd1)) ||
+                    (pixel_x == BAN_OUT_X0) || (pixel_x == (BAN_OUT_X1 - 10'd1)))
+                    hud_rgb = COL_OUTLINE;
+                else if (flash_bit)
+                    hud_rgb = COL_FRAME_GOLD;
+                else if (pixel_y < 10'd200)
+                    hud_rgb = COL_NEON_CYAN;
+                else
+                    hud_rgb = COL_NEON_PINK;
             end else if (ban_px_on) begin
                 if (in_ban_row0) begin
-                    hud_rgb = is_timeout ? COL_TIMER_DIG : COL_BANNER_KO;
+                    hud_rgb = is_timeout ? COL_TMR_DIG : COL_BANNER_KO;
                 end else begin
-                    hud_rgb = (winner == 2'd1) ? COL_P1_TAG :
-                              (winner == 2'd2) ? COL_P2_TAG : COL_WHITE;
+                    hud_rgb = (winner == 2'd1) ? COL_P1_NEON :
+                              (winner == 2'd2) ? COL_P2_NEON : COL_WHITE;
                 end
             end else begin
                 hud_rgb = COL_BANNER_BG;

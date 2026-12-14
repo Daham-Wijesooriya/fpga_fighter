@@ -5,7 +5,7 @@ A 2-player 2D arcade fighting game implemented in **100% pure synthesizable Veri
 - **Target Board:** NI / Digilent DSDB rev. C
 - **FPGA Device:** Xilinx Zynq-7020 (`xc7z020clg484-1`)
 - **Display Output:** 640×480 @ 60 Hz VGA, 16-bit RGB565 (`vga_r[4:0]`, `vga_g[5:0]`, `vga_b[4:0]`, `hsync`, `vsync`)
-- **Current Status:** **Phases 1–4 Complete** (VGA sync & HUD, 125 MHz → 25 MHz clocking, PS/2 2-player controls, physics, 8-state combat FSM, hitboxes/blocking/super/KO, and dual-port BRAM pixel-art sprites)
+- **Current Status:** **Phases 1–5 Complete** (VGA sync & HUD, 125 MHz → 25 MHz clocking, PS/2 2-player controls, physics, 8-state combat FSM with Punch/Kick/Super/Block/KO, native 64×128 255-color BRAM sprites, and 16-bit RGB565 parallax stage art with dynamic shadows & drifting sakura petals)
 
 <p align="center">
   <img src="sim/vga_frame.png" alt="FPGA Fighter 640x480 VGA Output" width="640" />
@@ -24,14 +24,18 @@ fpga_fighter/
 │   ├── fighter_physics.v   # 60 Hz walking, jumping, gravity, crouching, wall/pushbox collision & knockback
 │   ├── fighter_fsm.v       # 8-state combat FSM (idle/walk/jump/crouch/attack/block/hitstun/KO) + HP & super
 │   ├── round_manager.v     # 99->00 countdown timer, KO/TIME OVER detection, winner banner & auto-rematch
-│   ├── sprite_rom.v        # Shared dual-port synchronous Block RAM (8 frames x 32x64 x 4-bit indexed)
-│   ├── sprite_renderer.v   # Animation selector, horizontal flip, KO floor lay-down & dual RGB565 palettes
+│   ├── bg_rom.v            # 320x240 RGB565 BRAM stage background with skyline parallax pan
+│   ├── stage_fx.v          # 60 Hz drifting sakura petals & altitude-scaled fighter drop-shadows
+│   ├── sprite_rom.v        # Native 64x128 x 9-frame 8-bit BRAM sprite + 256-color RGB565 palette ROM
+│   ├── sprite_renderer.v   # Animation selector, horizontal flip, KO floor lay-down & hitstun flash
 │   ├── hud_renderer.v      # Combinational HUD (HP bars, live super meters, 7-seg timer, 5x7 KO/WIN banner)
 │   └── top_fighter.v       # Top-level 125->25 MHz clock enable, AABB collision & 3-layer VGA compositor
 ├── assets/
-│   ├── generate_sprites.py # Generates 9-frame pixel-art sprite ROM (.mem) and preview sprite sheet
-│   ├── fighter_sprites.mem # 18,432 x 4-bit hex sprite ROM loaded into Xilinx BRAM
-│   └── sprite_sheet_preview.png
+│   ├── convert_assets.py   # Converts PNG art into Xilinx BRAM .mem ROMs (stage + P1/P2 sprites)
+│   ├── background.png      # Twilight arcade & shrine rooftop stage artwork
+│   ├── sprite_sheet_preview_new.png # High-res 9-frame P1 & P2 fighter sprite sheet
+│   ├── bg_stage.mem        # 320x240 16-bit RGB565 stage BRAM ROM
+│   └── p1/p2_sprites.mem   # Native 64x128 8-bit indexed fighter BRAM ROMs + 256-color palettes
 ├── docs/
 │   ├── testbenches.md      # Verification summary & Vivado waveforms for all 7 testbenches
 │   └── tb/                 # Captured Vivado xsim waveform screenshots
@@ -93,7 +97,11 @@ Run inside WSL (`Ubuntu`) from the `sim/` directory:
 ```bash
 verilator --cc --exe --build -j 0 \
   --top-module top_fighter \
-  -GSPRITE_MEM_FILE='"../assets/fighter_sprites.mem"' \
+  -GBG_MEM_FILE='"../assets/bg_stage.mem"' \
+  -GP1_SPR_MEM_FILE='"../assets/p1_sprites.mem"' \
+  -GP1_PAL_MEM_FILE='"../assets/p1_palette.mem"' \
+  -GP2_SPR_MEM_FILE='"../assets/p2_sprites.mem"' \
+  -GP2_PAL_MEM_FILE='"../assets/p2_palette.mem"' \
   -I../src ../src/top_fighter.v sim_main.cpp \
   -CFLAGS "$(sdl2-config --cflags)" \
   -LDFLAGS "$(sdl2-config --libs)" \
@@ -140,6 +148,6 @@ Use `constraints/DSDB_Master.xdc` with `top_fighter` as the top module:
 - [x] **Phase 2:** 125 MHz → 25 MHz synchronous `pix_ce` hardware clocking, 2-player input (PS/2 keyboard + onboard buttons), movement, jumping, gravity, crouching, stage boundaries, and live 60 Hz round timer on `frame_tick`
 - [x] **Phase 3:** Fighter FSM (idle, walk, jump, crouch, attack, hitstun, block, KO), active hitboxes vs. hurtboxes, HP & super-meter logic, round timer, and KO/victory states
 - [x] **Phase 4:** BRAM pixel-art sprite ROMs (`.mem`), horizontal flipping, and animation frames (including Kick move)
-- [ ] **Phase 5:** Enhanced graphics & stage art — higher-resolution fighter sprites, detailed parallax background layers (cityscape/dojo silhouettes, animated sky/clouds), and textured stage floor tiles
+- [x] **Phase 5:** Enhanced graphics & stage art — native 64×128 255-color fighter sprites, 16-bit RGB565 twilight arcade/shrine BRAM stage with skyline parallax, dynamic altitude-scaled drop-shadows, and drifting sakura petals
 - [ ] **Phase 6:** Smoother multi-frame animations — multi-frame startup/follow-through cycles for punch, kick, super, jump, block, hit-sparks, and KO fall animations
 - [ ] **Phase 7:** Expanded combat & game modes — special moves/projectiles, combo counter HUD, Best-of-3 round win markers, and character/color select screen
