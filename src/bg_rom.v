@@ -42,8 +42,11 @@ module bg_rom #(
     // bg_y * 320 + bg_x = (bg_y * 256) + (bg_y * 64) + bg_x (zero DSPs)
     wire [16:0] addr = {1'b0, bg_y, 8'd0} + {3'd0, bg_y, 6'd0} + {8'd0, bg_x};
 
+    // 2-stage registered BRAM read (merges DOA_REG into RAMB36E1 for fast timing)
+    reg [15:0] bg_s1;
     always @(posedge clk) begin
-        bg_rgb <= rom[addr];
+        bg_s1  <= rom[addr];
+        bg_rgb <= bg_s1;
     end
 
 endmodule

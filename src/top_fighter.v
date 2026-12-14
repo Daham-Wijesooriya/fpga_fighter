@@ -22,7 +22,9 @@ module top_fighter #(
     parameter P2_SPR_MEM_FILE  = "p2_sprites.mem",
     parameter P2_PAL_MEM_FILE  = "p2_palette.mem",
     parameter BAN_MEM_FILE     = "banners.mem",
-    parameter BAN_PAL_MEM_FILE = "banner_palette.mem"
+    parameter BAN_PAL_MEM_FILE = "banner_palette.mem",
+    parameter FX_MEM_FILE      = "attack_fx.mem",
+    parameter FX_PAL_MEM_FILE  = "fx_palette.mem"
 ) (
     input  wire       clk_100mhz, // Connected to NI DSDB L18 (125 MHz oscillator)
     input  wire       rst_n,      // Active-low reset (sw[0])
@@ -397,14 +399,8 @@ module top_fighter #(
     );
 
     // -------------------------------------------------------------------------
-    // Layer 2: Phase 4 BRAM Pixel-Art Sprites, Attack Effects & Block Shields
+    // Layer 2: BRAM Pixel-Art Sprites, Attack Energy FX & Block Shields
     // -------------------------------------------------------------------------
-    localparam [15:0] COL_ATK_FILL   = 16'hFA00; // Arcade orange-red punch energy
-    localparam [15:0] COL_ATK_EDGE   = 16'hFFE0; // Yellow punch rim
-    localparam [15:0] COL_KICK_FILL  = 16'hF81F; // Electric magenta kick energy
-    localparam [15:0] COL_KICK_EDGE  = 16'h07FF; // Cyan kick rim
-    localparam [15:0] COL_SUP_FILL   = 16'hFFE0; // Blazing gold super beam fill
-    localparam [15:0] COL_SUP_EDGE   = 16'hFFFF; // White super beam rim
     localparam [15:0] COL_SHIELD_OUT = 16'hFFFF; // White block shield rim
     localparam [15:0] COL_SHIELD_IN  = 16'h07FF; // Cyan block shield core
 
@@ -473,21 +469,35 @@ module top_fighter #(
         .sprite_rgb    (p2_spr_rgb)
     );
 
-    // Active attack energy hitbox overlays
-    wire in_p1_atk = p1_atk_vis &&
-                     (pixel_x >= p1_atk_x0) && (pixel_x < p1_atk_x1) &&
-                     (pixel_y >= p1_atk_y0) && (pixel_y < p1_atk_y1);
-    wire in_p1_atk_edge = in_p1_atk && (
-        (pixel_x < (p1_atk_x0 + 10'd2)) || (pixel_x >= (p1_atk_x1 - 10'd2)) ||
-        (pixel_y < (p1_atk_y0 + 10'd2)) || (pixel_y >= (p1_atk_y1 - 10'd2))
-    );
+    // Custom BRAM Attack Energy FX (Punch plasma, Kick slash, Super nova)
+    wire        fx_active;
+    wire [15:0] fx_rgb;
 
-    wire in_p2_atk = p2_atk_vis &&
-                     (pixel_x >= p2_atk_x0) && (pixel_x < p2_atk_x1) &&
-                     (pixel_y >= p2_atk_y0) && (pixel_y < p2_atk_y1);
-    wire in_p2_atk_edge = in_p2_atk && (
-        (pixel_x < (p2_atk_x0 + 10'd2)) || (pixel_x >= (p2_atk_x1 - 10'd2)) ||
-        (pixel_y < (p2_atk_y0 + 10'd2)) || (pixel_y >= (p2_atk_y1 - 10'd2))
+    fx_rom #(
+        .FX_MEM_FILE  (FX_MEM_FILE),
+        .PAL_MEM_FILE (FX_PAL_MEM_FILE)
+    ) u_fx_rom (
+        .clk         (clk_100mhz),
+        .pixel_x     (pixel_x),
+        .pixel_y     (pixel_y),
+        .p1_vis      (p1_atk_vis),
+        .p1_is_kick  (p1_atk_kick),
+        .p1_is_super (p1_atk_super),
+        .p1_facing   (p1_facing),
+        .p1_atk_x0   (p1_atk_x0),
+        .p1_atk_x1   (p1_atk_x1),
+        .p1_atk_y0   (p1_atk_y0),
+        .p1_atk_y1   (p1_atk_y1),
+        .p2_vis      (p2_atk_vis),
+        .p2_is_kick  (p2_atk_kick),
+        .p2_is_super (p2_atk_super),
+        .p2_facing   (p2_facing),
+        .p2_atk_x0   (p2_atk_x0),
+        .p2_atk_x1   (p2_atk_x1),
+        .p2_atk_y0   (p2_atk_y0),
+        .p2_atk_y1   (p2_atk_y1),
+        .fx_active   (fx_active),
+        .fx_rgb      (fx_rgb)
     );
 
     // Block shield overlays (8 px bar in front of blocking fighter)
@@ -561,20 +571,8 @@ module top_fighter #(
             comp_rgb = banner_rgb;
         end else if (hud_active) begin
             comp_rgb = hud_rgb;
-        end else if (in_p1_atk) begin
-            if (p1_atk_super)
-                comp_rgb = in_p1_atk_edge ? COL_SUP_EDGE : COL_SUP_FILL;
-            else if (p1_atk_kick)
-                comp_rgb = in_p1_atk_edge ? COL_KICK_EDGE : COL_KICK_FILL;
-            else
-                comp_rgb = in_p1_atk_edge ? COL_ATK_EDGE : COL_ATK_FILL;
-        end else if (in_p2_atk) begin
-            if (p2_atk_super)
-                comp_rgb = in_p2_atk_edge ? COL_SUP_EDGE : COL_SUP_FILL;
-            else if (p2_atk_kick)
-                comp_rgb = in_p2_atk_edge ? COL_KICK_EDGE : COL_KICK_FILL;
-            else
-                comp_rgb = in_p2_atk_edge ? COL_ATK_EDGE : COL_ATK_FILL;
+        end else if (fx_active) begin
+            comp_rgb = fx_rgb;
         end else if (in_p1_shield) begin
             comp_rgb = in_p1_sh_edge ? COL_SHIELD_OUT : COL_SHIELD_IN;
         end else if (in_p2_shield) begin

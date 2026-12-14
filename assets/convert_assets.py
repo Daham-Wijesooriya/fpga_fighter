@@ -17,6 +17,7 @@ BG_W, BG_H = 320, 240
 SPR_W, SPR_H = 64, 128
 NUM_FRAMES = 9
 BAN_W, BAN_H = 160, 64
+FX_SIZE = 64
 
 
 def rgb_to_565(r, g, b):
@@ -224,6 +225,73 @@ def convert_banners(assets_dir):
     print(f"Generated {mem_path} ({len(names) * BAN_W * BAN_H} x 8-bit) and {pal_path}")
 
 
+def convert_attack_fx(assets_dir):
+    """
+    Convert 3 chroma-key green attack FX PNGs into a single 8-bit indexed BRAM
+    ROM (3 x 64x64 = 12,288 bytes, ~4 RAMB36E1) + shared 256-entry RGB565 palette.
+      ID 0: punch_fx.png (electric blue plasma burst)
+      ID 1: kick_fx.png  (fiery magenta-gold crescent slash)
+      ID 2: super_fx.png (massive cyan-magenta-gold energy nova)
+    """
+    names = ["punch_fx.png", "kick_fx.png", "super_fx.png"]
+    fx_rgba = []
+
+    for name in names:
+        p = os.path.join(assets_dir, name)
+        im = Image.open(p).convert("RGB")
+        rgba = remove_background(im, bg_color=im.getpixel((0, 0)), tol=36)
+        bbox = rgba.getbbox()
+        if bbox:
+            rgba = rgba.crop(bbox)
+        bw, bh = rgba.size
+        scale = min(FX_SIZE / bw, FX_SIZE / bh)
+        nw = max(1, int(round(bw * scale)))
+        nh = max(1, int(round(bh * scale)))
+        resized = rgba.resize((nw, nh), Image.Resampling.BILINEAR)
+        canvas = Image.new("RGBA", (FX_SIZE, FX_SIZE), (0, 0, 0, 0))
+        canvas.paste(resized, ((FX_SIZE - nw) // 2, (FX_SIZE - nh) // 2))
+        cpx = canvas.load()
+        for y in range(FX_SIZE):
+            for x in range(FX_SIZE):
+                r, g, b, a = cpx[x, y]
+                if a < 140:
+                    cpx[x, y] = (0, 0, 0, 0)
+                else:
+                    if (g > r + 25) and (g > b + 25):
+                        g = max(r, b)
+                    cpx[x, y] = (r, g, b, 255)
+        fx_rgba.append(canvas)
+
+    strip = Image.new("RGB", (FX_SIZE * len(names), FX_SIZE), (0, 0, 0))
+    for i, fx in enumerate(fx_rgba):
+        strip.paste(fx.convert("RGB"), (i * FX_SIZE, 0))
+
+    quant = strip.quantize(colors=255, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    raw_pal = quant.getpalette()[:255 * 3]
+
+    pal_path = os.path.join(assets_dir, "fx_palette.mem")
+    with open(pal_path, "w", encoding="ascii") as f:
+        f.write("0000\n")
+        for i in range(255):
+            r, g, b = raw_pal[i * 3], raw_pal[i * 3 + 1], raw_pal[i * 3 + 2]
+            f.write(f"{rgb_to_565(r, g, b):04x}\n")
+
+    qpx = quant.load()
+    mem_path = os.path.join(assets_dir, "attack_fx.mem")
+    with open(mem_path, "w", encoding="ascii") as f:
+        for i, fx in enumerate(fx_rgba):
+            apx = fx.load()
+            for y in range(FX_SIZE):
+                for x in range(FX_SIZE):
+                    if apx[x, y][3] == 0:
+                        f.write("00\n")
+                    else:
+                        idx = qpx[i * FX_SIZE + x, y] + 1
+                        f.write(f"{idx:02x}\n")
+
+    print(f"Generated {mem_path} ({len(names) * FX_SIZE * FX_SIZE} x 8-bit) and {pal_path}")
+
+
 def main():
     assets_dir = os.path.dirname(os.path.abspath(__file__))
     convert_background(assets_dir)
@@ -241,6 +309,7 @@ def main():
         os.path.join(assets_dir, "p2_palette.mem"),
     )
     convert_banners(assets_dir)
+    convert_attack_fx(assets_dir)
 
 
 if __name__ == "__main__":

@@ -9,6 +9,10 @@
 set_property -dict { PACKAGE_PIN L18   IOSTANDARD LVCMOS33 } [get_ports { clk_100mhz }]; #IO_L12P_T1_MRCC_34 Sch=sysclk_125mhz
 create_clock -add -name sys_clk_pin -period 8.000 -waveform {0.000 4.000} [get_ports { clk_100mhz }];
 
+# Multicycle timing relaxation for 25 MHz pix_ce VGA pixel pipeline (5 x 8 ns = 40 ns)
+set_multicycle_path 3 -setup -from [get_cells -hier -filter {NAME =~ *u_vga_sync/*_cnt_reg*}] -to [get_cells -hier -filter {NAME =~ vga_*_reg*}]
+set_multicycle_path 2 -hold  -from [get_cells -hier -filter {NAME =~ *u_vga_sync/*_cnt_reg*}] -to [get_cells -hier -filter {NAME =~ vga_*_reg*}]
+
 
 # LEDs
 # set_property -dict { PACKAGE_PIN Y9    IOSTANDARD LVCMOS33 } [get_ports { led[0] }]; #IO_L12P_T1_MRCC_13 Sch=led[0]

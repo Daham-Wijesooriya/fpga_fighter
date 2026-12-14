@@ -90,6 +90,11 @@ module round_manager (
                     round_reset   <= 1'b1;
                 end else begin
                     banner_cnt <= banner_cnt + 8'd1;
+                    // On TIME OVER, show "TIME OVER" for 1.5s (90f), then
+                    // switch to the winner banner (P1 WINS / P2 WINS / DRAW)
+                    if (is_timeout && (banner_cnt == 8'd89)) begin
+                        is_timeout <= 1'b0;
+                    end
                 end
             end
         end

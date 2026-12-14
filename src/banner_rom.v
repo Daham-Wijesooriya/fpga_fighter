@@ -2,13 +2,11 @@
 // Module: banner_rom
 // Description:
 //   Synchronous Block RAM arcade banner ROM storing 4 custom pixel-art
-//   round-end banners (160x64 x 8-bit indexed = 40,960 bytes, ~10 RAMB36E1)
-//   + 256-entry RGB565 palette LUT. Rendered at 2x2 scale (320x128) centered
-//   at x in [160..479], y in [148..275].
-//     ID 0: K.O. P1 WINS
-//     ID 1: K.O. P2 WINS
-//     ID 2: DRAW
-//     ID 3: TIME OVER
+//   round-end banners (160x64 x 8-bit indexed = 40,960 bytes) + 256-entry
+//   RGB565 palette LUT. Rendered at 2x2 scale (320x128) centered at
+//   x in [160..479], y in [148..275].
+//   Uses an isolated dont_touch bram_rom_8b instance so Vivado guarantees
+//   RAMB36E1 inference (0 LUT ROMs).
 // Target: NI/Digilent DSDB (Xilinx Zynq-7020, xc7z020clg484-1)
 // Standard: Synthesizable Verilog-2001
 // =============================================================================
@@ -34,17 +32,6 @@ module banner_rom #(
     localparam [9:0] BAN_Y0 = 10'd148;
     localparam [9:0] BAN_Y1 = 10'd276; // 128 px tall (64 * 2)
 
-    (* rom_style = "block" *)
-    reg [7:0]  ban_rom [0:40959];
-
-    (* rom_style = "distributed" *)
-    reg [15:0] pal_rom [0:255];
-
-    initial begin
-        $readmemh(BAN_MEM_FILE, ban_rom);
-        $readmemh(PAL_MEM_FILE, pal_rom);
-    end
-
     wire in_box = round_over &&
                   (pixel_x >= BAN_X0) && (pixel_x < BAN_X1) &&
                   (pixel_y >= BAN_Y0) && (pixel_y < BAN_Y1);
@@ -65,12 +52,31 @@ module banner_rom #(
     wire [15:0] base_addr  = {1'b0, ban_id, 13'd0} + {3'd0, ban_id, 11'd0};
     wire [15:0] full_addr  = base_addr + {2'd0, local_addr};
 
-    // 2-cycle synchronous read on 125 MHz clock (settled 2 cycles before pix_ce)
-    reg [7:0] idx_s1;
-    reg       opaque_s2;
+    // Stage 1: Isolated hardware BRAM pixel-index fetch
+    wire [7:0] idx_s1;
+
+    (* dont_touch = "true" *)
+    bram_rom_8b #(
+        .DEPTH    (40960),
+        .ADDR_W   (16),
+        .MEM_FILE (BAN_MEM_FILE)
+    ) u_ban_bram (
+        .clk  (clk),
+        .addr (full_addr),
+        .dout (idx_s1)
+    );
+
+    // Stage 2: Hardware BRAM 256-color RGB565 palette lookup (RAMB18E1)
+    (* rom_style = "block" *)
+    reg [15:0] pal_rom [0:255];
+
+    initial begin
+        $readmemh(PAL_MEM_FILE, pal_rom);
+    end
+
+    reg opaque_s2;
 
     always @(posedge clk) begin
-        idx_s1     <= ban_rom[full_addr];
         opaque_s2  <= (idx_s1 != 8'd0);
         banner_rgb <= pal_rom[idx_s1];
     end
