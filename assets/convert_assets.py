@@ -16,6 +16,7 @@ from PIL import Image
 BG_W, BG_H = 320, 240
 SPR_W, SPR_H = 64, 128
 NUM_FRAMES = 9
+BAN_W, BAN_H = 160, 64
 
 
 def rgb_to_565(r, g, b):
@@ -153,6 +154,76 @@ def convert_fighter_row(sheet, row_idx, out_spr_path, out_pal_path):
     print(f"Generated {out_spr_path} ({NUM_FRAMES * SPR_W * SPR_H} x 8-bit) and {out_pal_path}")
 
 
+def convert_banners(assets_dir):
+    """
+    Convert 4 chroma-key green banner PNGs into a single 8-bit indexed BRAM ROM
+    (4 x 160x64 = 40,960 bytes) + shared 256-entry RGB565 palette.
+      ID 0: ko_p1_win.png
+      ID 1: ko_p2_win.png
+      ID 2: draw.png
+      ID 3: time_over.png
+    """
+    names = ["ko_p1_win.png", "ko_p2_win.png", "draw.png", "time_over.png"]
+    banners_rgba = []
+
+    for name in names:
+        p = os.path.join(assets_dir, name)
+        im = Image.open(p).convert("RGB")
+        rgba = remove_background(im, bg_color=im.getpixel((0, 0)), tol=36)
+        # Auto-crop transparent margins with small padding so banner fills 160x64 cleanly
+        bbox = rgba.getbbox()
+        if bbox:
+            rgba = rgba.crop(bbox)
+        # Fit preserving aspect ratio inside 160x64 centered
+        bw, bh = rgba.size
+        scale = min(BAN_W / bw, BAN_H / bh)
+        nw = max(1, int(round(bw * scale)))
+        nh = max(1, int(round(bh * scale)))
+        resized = rgba.resize((nw, nh), Image.Resampling.BILINEAR)
+        canvas = Image.new("RGBA", (BAN_W, BAN_H), (0, 0, 0, 0))
+        canvas.paste(resized, ((BAN_W - nw) // 2, (BAN_H - nh) // 2))
+        cpx = canvas.load()
+        for y in range(BAN_H):
+            for x in range(BAN_W):
+                r, g, b, a = cpx[x, y]
+                if a < 150:
+                    cpx[x, y] = (0, 0, 0, 0)
+                else:
+                    if (g > r + 25) and (g > b + 25):
+                        g = max(r, b)
+                    cpx[x, y] = (r, g, b, 255)
+        banners_rgba.append(canvas)
+
+    strip = Image.new("RGB", (BAN_W * len(names), BAN_H), (0, 0, 0))
+    for i, bn in enumerate(banners_rgba):
+        strip.paste(bn.convert("RGB"), (i * BAN_W, 0))
+
+    quant = strip.quantize(colors=255, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    raw_pal = quant.getpalette()[:255 * 3]
+
+    pal_path = os.path.join(assets_dir, "banner_palette.mem")
+    with open(pal_path, "w", encoding="ascii") as f:
+        f.write("0000\n")
+        for i in range(255):
+            r, g, b = raw_pal[i * 3], raw_pal[i * 3 + 1], raw_pal[i * 3 + 2]
+            f.write(f"{rgb_to_565(r, g, b):04x}\n")
+
+    qpx = quant.load()
+    mem_path = os.path.join(assets_dir, "banners.mem")
+    with open(mem_path, "w", encoding="ascii") as f:
+        for i, bn in enumerate(banners_rgba):
+            apx = bn.load()
+            for y in range(BAN_H):
+                for x in range(BAN_W):
+                    if apx[x, y][3] == 0:
+                        f.write("00\n")
+                    else:
+                        idx = qpx[i * BAN_W + x, y] + 1
+                        f.write(f"{idx:02x}\n")
+
+    print(f"Generated {mem_path} ({len(names) * BAN_W * BAN_H} x 8-bit) and {pal_path}")
+
+
 def main():
     assets_dir = os.path.dirname(os.path.abspath(__file__))
     convert_background(assets_dir)
@@ -169,6 +240,7 @@ def main():
         os.path.join(assets_dir, "p2_sprites.mem"),
         os.path.join(assets_dir, "p2_palette.mem"),
     )
+    convert_banners(assets_dir)
 
 
 if __name__ == "__main__":

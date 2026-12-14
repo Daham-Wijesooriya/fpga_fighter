@@ -16,11 +16,13 @@
 `timescale 1ns / 1ps
 
 module top_fighter #(
-    parameter BG_MEM_FILE     = "bg_stage.mem",
-    parameter P1_SPR_MEM_FILE = "p1_sprites.mem",
-    parameter P1_PAL_MEM_FILE = "p1_palette.mem",
-    parameter P2_SPR_MEM_FILE = "p2_sprites.mem",
-    parameter P2_PAL_MEM_FILE = "p2_palette.mem"
+    parameter BG_MEM_FILE      = "bg_stage.mem",
+    parameter P1_SPR_MEM_FILE  = "p1_sprites.mem",
+    parameter P1_PAL_MEM_FILE  = "p1_palette.mem",
+    parameter P2_SPR_MEM_FILE  = "p2_sprites.mem",
+    parameter P2_PAL_MEM_FILE  = "p2_palette.mem",
+    parameter BAN_MEM_FILE     = "banners.mem",
+    parameter BAN_PAL_MEM_FILE = "banner_palette.mem"
 ) (
     input  wire       clk_100mhz, // Connected to NI DSDB L18 (125 MHz oscillator)
     input  wire       rst_n,      // Active-low reset (sw[0])
@@ -369,12 +371,29 @@ module top_fighter #(
         .p1_super   (p1_super_val),
         .p2_super   (p2_super_val),
         .timer_sec  (timer_sec),
-        .round_over (round_over),
+        .round_over (1'b0), // Custom BRAM pixel-art banners rendered by u_banner_rom
         .is_timeout (is_timeout),
         .winner     (winner),
         .flash_bit  (ui_flash),
         .hud_active (hud_active),
         .hud_rgb    (hud_rgb)
+    );
+
+    wire        banner_active;
+    wire [15:0] banner_rgb;
+
+    banner_rom #(
+        .BAN_MEM_FILE (BAN_MEM_FILE),
+        .PAL_MEM_FILE (BAN_PAL_MEM_FILE)
+    ) u_banner_rom (
+        .clk           (clk_100mhz),
+        .pixel_x       (pixel_x),
+        .pixel_y       (pixel_y),
+        .round_over    (round_over),
+        .is_timeout    (is_timeout),
+        .winner        (winner),
+        .banner_active (banner_active),
+        .banner_rgb    (banner_rgb)
     );
 
     // -------------------------------------------------------------------------
@@ -538,7 +557,9 @@ module top_fighter #(
     reg [15:0] comp_rgb;
 
     always @(*) begin
-        if (hud_active) begin
+        if (banner_active) begin
+            comp_rgb = banner_rgb;
+        end else if (hud_active) begin
             comp_rgb = hud_rgb;
         end else if (in_p1_atk) begin
             if (p1_atk_super)

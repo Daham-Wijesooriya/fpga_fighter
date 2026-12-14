@@ -102,6 +102,8 @@ verilator --cc --exe --build -j 0 \
   -GP1_PAL_MEM_FILE='"../assets/p1_palette.mem"' \
   -GP2_SPR_MEM_FILE='"../assets/p2_sprites.mem"' \
   -GP2_PAL_MEM_FILE='"../assets/p2_palette.mem"' \
+  -GBAN_MEM_FILE='"../assets/banners.mem"' \
+  -GBAN_PAL_MEM_FILE='"../assets/banner_palette.mem"' \
   -I../src ../src/top_fighter.v sim_main.cpp \
   -CFLAGS "$(sdl2-config --cflags)" \
   -LDFLAGS "$(sdl2-config --libs)" \
