@@ -96,7 +96,9 @@ Run inside WSL (`Ubuntu`) from the `sim/` directory:
 
 ```bash
 verilator --cc --exe --build -j 0 \
+  --O3 --x-assign fast --x-initial fast \
   --top-module top_fighter \
+  -GPIX_DIV=1 \
   -GBG_MEM_FILE='"../assets/bg_stage.mem"' \
   -GP1_SPR_MEM_FILE='"../assets/p1_sprites.mem"' \
   -GP1_PAL_MEM_FILE='"../assets/p1_palette.mem"' \
@@ -107,7 +109,7 @@ verilator --cc --exe --build -j 0 \
   -GFX_MEM_FILE='"../assets/attack_fx.mem"' \
   -GFX_PAL_MEM_FILE='"../assets/fx_palette.mem"' \
   -I../src ../src/top_fighter.v sim_main.cpp \
-  -CFLAGS "$(sdl2-config --cflags)" \
+  -CFLAGS "-O3 -march=native $(sdl2-config --cflags)" \
   -LDFLAGS "$(sdl2-config --libs)" \
   -o ../vga_sim
 
@@ -155,3 +157,9 @@ Use `constraints/DSDB_Master.xdc` with `top_fighter` as the top module:
 - [x] **Phase 5:** Enhanced graphics & stage art — native 64×128 255-color fighter sprites, 16-bit RGB565 twilight arcade/shrine BRAM stage with skyline parallax, dynamic altitude-scaled drop-shadows, and drifting sakura petals
 - [ ] **Phase 6:** Smoother multi-frame animations — multi-frame startup/follow-through cycles for punch, kick, super, jump, block, hit-sparks, and KO fall animations
 - [ ] **Phase 7:** Expanded combat & game modes — special moves/projectiles, combo counter HUD, Best-of-3 round win markers, and character/color select screen
+
+---
+
+## License
+
+This project is licensed under the **MIT License** — see [LICENSE](LICENSE) for details.

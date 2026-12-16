@@ -16,6 +16,7 @@
 `timescale 1ns / 1ps
 
 module top_fighter #(
+    parameter integer PIX_DIV  = 5, // 5 for 125MHz->25MHz hardware; 3 for fast Verilator sim
     parameter BG_MEM_FILE      = "bg_stage.mem",
     parameter P1_SPR_MEM_FILE  = "p1_sprites.mem",
     parameter P1_PAL_MEM_FILE  = "p1_palette.mem",
@@ -50,7 +51,7 @@ module top_fighter #(
         if (!rst_n) begin
             clk_div_cnt <= 3'd0;
             pix_ce      <= 1'b0;
-        end else if (clk_div_cnt == 3'd4) begin
+        end else if ({29'd0, clk_div_cnt} == (PIX_DIV - 1)) begin
             clk_div_cnt <= 3'd0;
             pix_ce      <= 1'b1;
         end else begin

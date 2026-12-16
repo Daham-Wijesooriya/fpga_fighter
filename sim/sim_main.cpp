@@ -9,11 +9,11 @@ static constexpr int H_RES = 640;
 static constexpr int V_RES = 480;
 static constexpr int H_BACK_PORCH = 48;
 static constexpr int V_BACK_PORCH = 33;
-static constexpr int CLK_PER_PIXEL = 5; // 125 MHz / 25 MHz = 5
+static constexpr int CLK_PER_PIXEL = 1; // Matches -GPIX_DIV=1 for fastest Verilator sim
 
 // Bit-accurate PS/2 Set-2 serial transmitter for testing ps2_rx + keyboard_decoder
 struct Ps2Tx {
-  static constexpr int HALF_PERIOD = 64; // Enough cycles for 2-FF sync + 4-sample filter
+  static constexpr int HALF_PERIOD = 32; // > 16-sample ps2_rx glitch filter
   std::queue<uint8_t> bytes;
   bool active = false;
   uint16_t frame = 0x7FF;
@@ -114,14 +114,22 @@ int main(int argc, char **argv) {
   }
 
   SDL_Window *window = SDL_CreateWindow(
-      "NI DSDB FPGA Fighter - P1: WASD+F/G | P2: Arrows+Num1/Num0",
+      "NI DSDB FPGA Fighter - P1: WASD+F/H/G | P2: Arrows+Num1/Num3/Num0",
       SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, H_RES, V_RES,
       SDL_WINDOW_SHOWN);
   SDL_Renderer *renderer =
-      SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
+      SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
+  if (!renderer) {
+    renderer = SDL_CreateRenderer(window, -1, 0);
+  }
   SDL_Texture *texture =
       SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
                         SDL_TEXTUREACCESS_STREAMING, H_RES, V_RES);
+
+  // Present immediately so WSLg maps the window on-screen before frame 1 finishes
+  SDL_SetRenderDrawColor(renderer, 16, 12, 32, 255);
+  SDL_RenderClear(renderer);
+  SDL_RenderPresent(renderer);
 
   uint32_t framebuffer[H_RES * V_RES] = {0};
   Vtop_fighter *top = new Vtop_fighter;
@@ -132,9 +140,11 @@ int main(int argc, char **argv) {
   top->btn = 0;
 
   auto tick = [&]() {
-    ps2.step();
-    top->ps2_clk = ps2.clk_level ? 1 : 0;
-    top->ps2_data = ps2.data_level ? 1 : 0;
+    if (ps2.active || !ps2.bytes.empty()) {
+      ps2.step();
+      top->ps2_clk = ps2.clk_level ? 1 : 0;
+      top->ps2_data = ps2.data_level ? 1 : 0;
+    }
     top->clk_100mhz = 0;
     top->eval();
     top->clk_100mhz = 1;
