@@ -33,8 +33,9 @@ module sprite_renderer (
     input  wire [4:0]  ko_anim_cnt,   // 0..24 KO fall animation timer
     input  wire [4:0]  anim_cnt,      // 60 Hz animation counter
     input  wire        hit_flash,     // 15 Hz hitstun strobe
-    // BRAM ROM interface (native 64x128 x 9 frames -> 17-bit address)
-    output wire [16:0] rom_addr,
+    input  wire        is_dashing,    // Dash/backstep lean & speed-line tint
+    // BRAM ROM interface (compact 64x112 x 9 frames -> 16-bit address, 65,536 depth)
+    output wire [15:0] rom_addr,
     input  wire        rom_opaque,    // 1 = non-transparent pixel
     input  wire [15:0] rom_rgb,       // RGB565 color from fighter palette ROM
     // Compositor output
@@ -91,17 +92,28 @@ module sprite_renderer (
 
         case (state)
             ST_IDLE: begin
-                frame_id = anim_cnt[4] ? FR_IDLE_1 : FR_IDLE_0;
+                if (is_dashing) begin
+                    frame_id = FR_WALK_0;
+                    fwd_off  = 6'sd4;
+                end else begin
+                    frame_id = anim_cnt[4] ? FR_IDLE_1 : FR_IDLE_0;
+                end
             end
 
             ST_WALK: begin
-                // Smooth 4-phase stride cycle with subtle vertical step bob
-                case (anim_cnt[4:3])
-                    2'd0: begin frame_id = FR_WALK_0; y_off = -6'sd2; end
-                    2'd1: begin frame_id = FR_IDLE_0; y_off =  6'sd0; end
-                    2'd2: begin frame_id = FR_WALK_1; y_off = -6'sd2; end
-                    2'd3: begin frame_id = FR_IDLE_1; y_off =  6'sd0; end
-                endcase
+                if (is_dashing) begin
+                    frame_id = FR_WALK_0;
+                    fwd_off  = 6'sd4;
+                    y_off    = -6'sd2;
+                end else begin
+                    // Smooth 4-phase stride cycle with subtle vertical step bob
+                    case (anim_cnt[4:3])
+                        2'd0: begin frame_id = FR_WALK_0; y_off = -6'sd2; end
+                        2'd1: begin frame_id = FR_IDLE_0; y_off =  6'sd0; end
+                        2'd2: begin frame_id = FR_WALK_1; y_off = -6'sd2; end
+                        2'd3: begin frame_id = FR_IDLE_1; y_off =  6'sd0; end
+                    endcase
+                end
             end
 
             ST_JUMP: begin
@@ -227,15 +239,19 @@ module sprite_renderer (
     wire [6:0] ko_sy = facing_right ? ko_lx[6:0] : (7'd127 - ko_lx[6:0]);
     wire [5:0] ko_sx = ko_ly[5:0];
 
-    wire       in_box = in_norm || in_ko;
-    wire [5:0] spr_x  = ko_flat ? ko_sx : norm_sx;
-    wire [6:0] spr_y  = ko_flat ? ko_sy : norm_sy;
+    wire       in_box   = in_norm || in_ko;
+    wire [5:0] spr_x    = ko_flat ? ko_sx : norm_sx;
+    wire [6:0] raw_sy   = ko_flat ? ko_sy : norm_sy;
+    wire       in_spr_y = (raw_sy >= 7'd16);
+    wire [6:0] spr_y    = in_spr_y ? (raw_sy - 7'd16) : 7'd0;
 
-    assign rom_addr      = {frame_id, spr_y, spr_x};
-    assign sprite_active = in_box && rom_opaque;
+    // frame_id * 7168 = (frame_id << 13) - (frame_id << 10) (zero DSPs)
+    wire [16:0] fr_base = {frame_id, 13'd0} - {3'd0, frame_id, 10'd0};
+    assign rom_addr      = fr_base[15:0] + {3'd0, spr_y, spr_x};
+    assign sprite_active = in_box && in_spr_y && rom_opaque;
 
     // -------------------------------------------------------------------------
-    // 3. Visual Tint Post-Processing (Super Charge, Hitstun Flash, KO Dim)
+    // 3. Visual Tint Post-Processing (Super Charge, Dash Streak, Hitstun, KO)
     // -------------------------------------------------------------------------
     always @(*) begin
         if (((state == ST_HITSTUN) || ko_stagger) && hit_flash) begin
@@ -245,6 +261,9 @@ module sprite_renderer (
             sprite_rgb = 16'hFFF0;
         end else if ((state == ST_ATTACK) && atk_is_special && (state_timer < 5'd7) && hit_flash) begin
             // Bright cyan-white ki charge pulse during fireball windup
+            sprite_rgb = 16'hAFFF;
+        end else if (is_dashing && pixel_y[1] && hit_flash) begin
+            // Crisp cyan-white dash speed-streak shimmer
             sprite_rgb = 16'hAFFF;
         end else if (ko_flat) begin
             // Halve RGB565 brightness once defeated fighter hits the ground

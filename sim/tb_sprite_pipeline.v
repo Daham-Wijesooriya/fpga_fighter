@@ -26,7 +26,7 @@ module tb_sprite_pipeline;
     reg        hit_flash;
     reg  [1:0] p1_char, p2_char;
 
-    wire [16:0] addr_p1, addr_p2;
+    wire [15:0] addr_p1, addr_p2;
     wire [4:0]  idx_p1,  idx_p2;
     wire        opq_p1,  opq_p2;
     wire [15:0] prgb_p1, prgb_p2;
@@ -70,6 +70,7 @@ module tb_sprite_pipeline;
         .ko_anim_cnt    (ko_anim_cnt),
         .anim_cnt       (anim_cnt),
         .hit_flash      (hit_flash),
+        .is_dashing     (1'b0),
         .rom_addr       (addr_p1),
         .rom_opaque     (opq_p1),
         .rom_rgb        (prgb_p1),
@@ -92,6 +93,7 @@ module tb_sprite_pipeline;
         .ko_anim_cnt    (ko_anim_cnt),
         .anim_cnt       (anim_cnt),
         .hit_flash      (hit_flash),
+        .is_dashing     (1'b0),
         .rom_addr       (addr_p2),
         .rom_opaque     (opq_p2),
         .rom_rgb        (prgb_p2),

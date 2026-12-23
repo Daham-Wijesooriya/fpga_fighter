@@ -48,7 +48,7 @@ from collections import deque
 from PIL import Image
 
 BG_W, BG_H = 320, 240
-SPR_W, SPR_H = 64, 128
+SPR_W, SPR_H = 64, 112
 NUM_FRAMES = 9
 BAN_W, BAN_H = 160, 48
 FX_SIZE = 64
@@ -161,13 +161,19 @@ def convert_background(raw_dir, mem_dir):
             f.write(f"{rgb_to_565(r, g, b):04x}\n")
 
     qpx = quant.load()
-    mem_path = os.path.join(mem_dir, "bg_stage.mem")
-    with open(mem_path, "w", encoding="ascii") as f:
-        for y in range(BG_H):
-            for x in range(BG_W):
-                f.write(f"{qpx[x, y]:02x}\n")
+    flat = [qpx[x, y] for y in range(BG_H) for x in range(BG_W)]
+    mem_lo_path = os.path.join(mem_dir, "bg_stage.mem")
+    with open(mem_lo_path, "w", encoding="ascii") as f:
+        for v in flat[:65536]:
+            f.write(f"{v:02x}\n")
+    mem_hi_path = os.path.join(mem_dir, "bg_stage_hi.mem")
+    with open(mem_hi_path, "w", encoding="ascii") as f:
+        for v in flat[65536:]:
+            f.write(f"{v:02x}\n")
+        for _ in range(16384 - (len(flat) - 65536)):
+            f.write("00\n")
 
-    print(f"Generated {mem_path} ({BG_W * BG_H} x 6-bit) and {pal_path} (64 entries)")
+    print(f"Generated {mem_lo_path} (65536) + {mem_hi_path} (16384) x 6-bit and {pal_path} (64 entries)")
 
 
 def process_row_frames(sheet, row_idx):
@@ -226,6 +232,7 @@ def convert_roster(raw_dir, mem_dir):
         qpx = quant.load()
         r1_samples = [[] for _ in range(32)]
         out_spr_path = os.path.join(mem_dir, f"{name}_sprites.mem")
+        written = 0
         with open(out_spr_path, "w", encoding="ascii") as f:
             for i in range(NUM_FRAMES):
                 p0 = r0_frames[i].load()
@@ -239,6 +246,10 @@ def convert_roster(raw_dir, mem_dir):
                             f.write(f"{idx:02x}\n")
                             if p1[x, y][3] != 0:
                                 r1_samples[idx].append(p1[x, y][:3])
+                        written += 1
+            while written < 65536:
+                f.write("00\n")
+                written += 1
 
         # Compute P2 native palette bank (median RGB per index; fallback to bank0)
         bank1 = [0]
@@ -254,7 +265,7 @@ def convert_roster(raw_dir, mem_dir):
 
         full_pal.extend(bank0)
         full_pal.extend(bank1)
-        print(f"Generated {out_spr_path} ({NUM_FRAMES * SPR_W * SPR_H} x 5-bit)")
+        print(f"Generated {out_spr_path} ({written} x 5-bit, {NUM_FRAMES}x{SPR_W}x{SPR_H} padded to 65536)")
 
     pal_path = os.path.join(mem_dir, "roster_palette.mem")
     with open(pal_path, "w", encoding="ascii") as f:
@@ -269,7 +280,8 @@ def convert_projectiles(raw_dir, mem_dir):
     bg = im.getpixel((0, 0))
 
     x_slices = [(28, 294), (334, 626), (688, 962), (1000, 1306)]
-    y_rows = [(54, 228), (294, 468)]  # Row 0: Cyan, Row 1: Pink/Orange
+    # 4 Cyan frames (8,192 x 6-bit) + 128-entry dual-bank palette (Bank 0 Cyan, Bank 1 Pink/Fire)
+    y_rows = [(54, 228)]
 
     frames = []
     for y0, y1 in y_rows:
@@ -282,14 +294,36 @@ def convert_projectiles(raw_dir, mem_dir):
     for i, fr in enumerate(frames):
         strip.paste(fr.convert("RGB"), (i * PROJ_W, 0))
 
-    quant = strip.quantize(colors=255, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
-    raw_pal = quant.getpalette()[:255 * 3]
+    quant = strip.quantize(colors=63, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    raw_pal = quant.getpalette()[:63 * 3]
+
+    def cyan_to_fire(r, g, b):
+        lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+        t = max(0.0, min(1.0, (lum - 0.10) / 0.88))
+        if t < 0.25:
+            u = t / 0.25
+            return (int(70 + 120 * u), int(12 + 20 * u), int(60 + 55 * u))
+        elif t < 0.55:
+            u = (t - 0.25) / 0.30
+            return (int(190 + 62 * u), int(32 + 60 * u), int(115 + 15 * u))
+        elif t < 0.80:
+            u = (t - 0.55) / 0.25
+            return (int(252 + 3 * u), int(92 + 93 * u), int(130 - 5 * u))
+        else:
+            u = (t - 0.80) / 0.20
+            return (255, int(185 + 67 * u), int(125 + 110 * u))
 
     pal_path = os.path.join(mem_dir, "proj_palette.mem")
     with open(pal_path, "w", encoding="ascii") as f:
+        # Bank 0: Cyan plasma (0..63)
         f.write("0000\n")
-        for i in range(255):
+        for i in range(63):
             f.write(f"{rgb_to_565(raw_pal[i * 3], raw_pal[i * 3 + 1], raw_pal[i * 3 + 2]):04x}\n")
+        # Bank 1: Pink/Orange fiery plasma (64..127)
+        f.write("0000\n")
+        for i in range(63):
+            fr, fg, fb = cyan_to_fire(raw_pal[i * 3], raw_pal[i * 3 + 1], raw_pal[i * 3 + 2])
+            f.write(f"{rgb_to_565(fr, fg, fb):04x}\n")
 
     qpx = quant.load()
     mem_path = os.path.join(mem_dir, "projectiles.mem")
@@ -303,7 +337,7 @@ def convert_projectiles(raw_dir, mem_dir):
                     else:
                         f.write(f"{(qpx[i * PROJ_W + x, y] + 1):02x}\n")
 
-    print(f"Generated {mem_path} ({len(frames) * PROJ_W * PROJ_H} x 8-bit) and {pal_path}")
+    print(f"Generated {mem_path} ({len(frames) * PROJ_W * PROJ_H} x 6-bit) and {pal_path} (128 entries, 2 banks)")
 
 
 def convert_select_bg(raw_dir, mem_dir):
@@ -385,13 +419,19 @@ def convert_select_bg(raw_dir, mem_dir):
             f.write(f"{rgb_to_565(raw_pal[i * 3], raw_pal[i * 3 + 1], raw_pal[i * 3 + 2]):04x}\n")
 
     qpx = quant.load()
-    mem_path = os.path.join(mem_dir, "select_bg.mem")
-    with open(mem_path, "w", encoding="ascii") as f:
-        for y in range(BG_H):
-            for x in range(BG_W):
-                f.write(f"{qpx[x, y]:02x}\n")
+    flat = [qpx[x, y] for y in range(BG_H) for x in range(BG_W)]
+    mem_lo_path = os.path.join(mem_dir, "select_bg.mem")
+    with open(mem_lo_path, "w", encoding="ascii") as f:
+        for v in flat[:65536]:
+            f.write(f"{v:02x}\n")
+    mem_hi_path = os.path.join(mem_dir, "select_bg_hi.mem")
+    with open(mem_hi_path, "w", encoding="ascii") as f:
+        for v in flat[65536:]:
+            f.write(f"{v:02x}\n")
+        for _ in range(16384 - (len(flat) - 65536)):
+            f.write("00\n")
 
-    print(f"Generated {mem_path} ({BG_W * BG_H} x 6-bit) and {pal_path}")
+    print(f"Generated {mem_lo_path} (65536) + {mem_hi_path} (16384) x 6-bit and {pal_path}")
 
 
 def convert_ui_art(raw_dir, mem_dir):
@@ -633,14 +673,14 @@ def convert_banners(raw_dir, mem_dir):
     for i, bn in enumerate(banners_rgba):
         strip.paste(bn.convert("RGB"), (i * BAN_W, 0))
 
-    # Quantize all 8 banners to 63 colors (+ index 0 transparent = 6-bit indexed)
-    quant = strip.quantize(colors=63, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
-    raw_pal = quant.getpalette()[:63 * 3]
+    # Quantize all 8 banners to 31 colors (+ index 0 transparent = 5-bit indexed)
+    quant = strip.quantize(colors=31, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    raw_pal = quant.getpalette()[:31 * 3]
 
     pal_path = os.path.join(mem_dir, "banner_palette.mem")
     with open(pal_path, "w", encoding="ascii") as f:
         f.write("0000\n")
-        for i in range(63):
+        for i in range(31):
             f.write(f"{rgb_to_565(raw_pal[i * 3], raw_pal[i * 3 + 1], raw_pal[i * 3 + 2]):04x}\n")
 
     qpx = quant.load()
@@ -660,7 +700,7 @@ def convert_banners(raw_dir, mem_dir):
             f.write("00\n")
             written += 1
 
-    print(f"Generated {mem_path} ({written} x 6-bit, {len(banners_rgba)} banners) and {pal_path} (64 entries)")
+    print(f"Generated {mem_path} ({written} x 5-bit, {len(banners_rgba)} banners) and {pal_path} (32 entries)")
 
 
 def convert_attack_fx(raw_dir, mem_dir):
@@ -675,16 +715,18 @@ def convert_attack_fx(raw_dir, mem_dir):
     for i, fx in enumerate(fx_rgba):
         strip.paste(fx.convert("RGB"), (i * FX_SIZE, 0))
 
-    quant = strip.quantize(colors=255, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
-    raw_pal = quant.getpalette()[:255 * 3]
+    # Quantize 3 FX frames to 63 colors (+ index 0 transparent = 6-bit indexed, padded to 16,384)
+    quant = strip.quantize(colors=63, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    raw_pal = quant.getpalette()[:63 * 3]
 
     pal_path = os.path.join(mem_dir, "fx_palette.mem")
     with open(pal_path, "w", encoding="ascii") as f:
         f.write("0000\n")
-        for i in range(255):
+        for i in range(63):
             f.write(f"{rgb_to_565(raw_pal[i * 3], raw_pal[i * 3 + 1], raw_pal[i * 3 + 2]):04x}\n")
 
     qpx = quant.load()
+    written = 0
     mem_path = os.path.join(mem_dir, "attack_fx.mem")
     with open(mem_path, "w", encoding="ascii") as f:
         for i, fx in enumerate(fx_rgba):
@@ -695,8 +737,12 @@ def convert_attack_fx(raw_dir, mem_dir):
                         f.write("00\n")
                     else:
                         f.write(f"{(qpx[i * FX_SIZE + x, y] + 1):02x}\n")
+                    written += 1
+        while written < 16384:
+            f.write("00\n")
+            written += 1
 
-    print(f"Generated {mem_path} ({len(names) * FX_SIZE * FX_SIZE} x 8-bit) and {pal_path}")
+    print(f"Generated {mem_path} ({written} x 6-bit) and {pal_path} (64 entries)")
 
 
 def main():

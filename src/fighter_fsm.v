@@ -34,6 +34,9 @@ module fighter_fsm (
     input  wire       round_reset,    // Resets HP/pos/state; preserves super_meter
     input  wire       match_reset,    // Full match reset (clears super_meter)
     input  wire       round_over,
+    // Fighter archetypes (0 Ryuji, 1 Cyber, 2 Brawler, 3 Striker)
+    input  wire [1:0] char_id,
+    input  wire [1:0] opp_char_id,
     // Controls
     input  wire       move_left,
     input  wire       move_right,
@@ -174,8 +177,26 @@ module fighter_fsm (
     assign proj_spawn = (state == ST_ATTACK) && atk_is_special &&
                         (state_timer == SPEC_SPAWN) && !round_over;
 
+    // Per-character combat archetypes (char_id 0 == exact baseline)
+    wire [4:0] punch_start   = (char_id == 2'd1) ? 5'd3 : PUNCH_START;
+    wire [4:0] kick_start    = (char_id == 2'd1) ? 5'd5 :
+                               (char_id == 2'd2) ? 5'd7 : KICK_START;
+    wire [9:0] kick_reach    = (char_id == 2'd3) ? 10'd70 : KICK_REACH;
+    wire [7:0] sup_gain_kick = (char_id == 2'd3) ? 8'd26 : SUP_GAIN_KICK;
+
+    wire [7:0] dmg_normal = (opp_char_id == 2'd2) ? 8'd13 :
+                            (opp_char_id == 2'd1) ? 8'd9  : DMG_NORMAL;
+    wire [7:0] dmg_proj   = (opp_char_id == 2'd2) ? 8'd14 :
+                            (opp_char_id == 2'd1) ? 8'd11 : DMG_PROJ;
+    wire [7:0] dmg_kick   = (opp_char_id == 2'd2) ? 8'd19 :
+                            (opp_char_id == 2'd3) ? 8'd18 :
+                            (opp_char_id == 2'd1) ? 8'd13 : DMG_KICK;
+    wire [7:0] dmg_super  = (opp_char_id == 2'd2) ? 8'd30 :
+                            (opp_char_id == 2'd3) ? 8'd26 :
+                            (opp_char_id == 2'd1) ? 8'd23 : DMG_SUPER;
+
     // Active melee hitbox window (disabled during Special fireball cast)
-    wire [4:0] active_start = atk_is_kick ? KICK_START : PUNCH_START;
+    wire [4:0] active_start = atk_is_kick ? kick_start : punch_start;
     wire [4:0] active_end   = atk_is_super ? SUP_ACTIVE_END :
                               (atk_is_kick ? KICK_END : PUNCH_END);
     wire [4:0] total_end    = atk_is_super   ? SUP_TOTAL_FRAMES :
@@ -191,7 +212,7 @@ module fighter_fsm (
 
     // Active Hitbox Coordinates (clamped safely to screen bounds)
     wire [9:0] reach = atk_is_super ? SUPER_REACH :
-                       (atk_is_kick ? KICK_REACH : PUNCH_REACH);
+                       (atk_is_kick ? kick_reach : PUNCH_REACH);
 
     assign atk_x0 = facing_right ? (x + FIGHTER_W)
                                  : ((x >= reach) ? (x - reach) : 10'd0);
@@ -211,9 +232,9 @@ module fighter_fsm (
     // Damage, chip & hitstun selection (priority: Super > Kick > Proj > Punch)
     wire any_hit = got_hit || got_hit_proj;
 
-    wire [7:0] raw_dmg  = got_hit_super ? DMG_SUPER  :
-                          got_hit_kick  ? DMG_KICK   :
-                          got_hit_proj  ? DMG_PROJ   : DMG_NORMAL;
+    wire [7:0] raw_dmg  = got_hit_super ? dmg_super  :
+                          got_hit_kick  ? dmg_kick   :
+                          got_hit_proj  ? dmg_proj   : dmg_normal;
     wire [7:0] raw_chip = got_hit_super ? CHIP_SUPER :
                           got_hit_kick  ? CHIP_KICK  :
                           got_hit_proj  ? CHIP_PROJ  : CHIP_NORMAL;
@@ -330,7 +351,7 @@ module fighter_fsm (
                 if (atk_active && my_hit_landed) begin
                     hit_registered <= 1'b1;
                     if (!atk_is_super) begin
-                        super_meter <= add_super(super_meter, atk_is_kick ? SUP_GAIN_KICK : SUP_GAIN_HIT);
+                        super_meter <= add_super(super_meter, atk_is_kick ? sup_gain_kick : SUP_GAIN_HIT);
                     end
                 end else if (my_proj_hit) begin
                     super_meter <= add_super(super_meter, SUP_GAIN_PROJ_HIT);

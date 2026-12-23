@@ -24,6 +24,7 @@ module fighter_physics #(
     input  wire       frame_tick,
     input  wire       round_reset,
     // Controls & Combat Hooks
+    input  wire [1:0] char_id,       // Per-character movement archetype
     input  wire       move_left,
     input  wire       move_right,
     input  wire       jump,
@@ -43,7 +44,8 @@ module fighter_physics #(
     output wire [7:0] height,       // Current hurtbox height (128, 84, or 36 when KO)
     output reg        on_ground,
     output reg        is_crouching,
-    output reg        facing_right
+    output reg        facing_right,
+    output wire       is_dashing
 );
 
     // -------------------------------------------------------------------------
@@ -63,12 +65,32 @@ module fighter_physics #(
     localparam signed [7:0] GRAVITY     =  8'sd1;
     localparam signed [7:0] MAX_FALL    =  8'sd16;
 
+    // Per-character movement archetypes:
+    //   0 Ryuji (4, -15), 1 Cyber (5, -16), 2 Brawler (3, -14), 3 Striker (5, -15)
+    wire [9:0]        walk_spd = (char_id == 2'd2) ? 10'd3 :
+                                 ((char_id == 2'd1) || (char_id == 2'd3)) ? 10'd5 : 10'd4;
+    wire signed [7:0] jump_vel = (char_id == 2'd1) ? -8'sd16 :
+                                 (char_id == 2'd2) ? -8'sd14 : -8'sd15;
+
     // -------------------------------------------------------------------------
     // Internal State
     // -------------------------------------------------------------------------
     reg signed [7:0] vy;
     reg signed [4:0] kb_vx; // Decaying horizontal knockback velocity (-16..+15)
+    reg              l_prev, r_prev;
+    reg [3:0]        tap_tmr;
+    reg              tap_dir;
+    reg [3:0]        dash_tmr;
+    reg              dash_dir;
+    reg              dash_is_back;
 
+    wire l_edge       = move_left  && !l_prev && !move_right;
+    wire r_edge       = move_right && !r_prev && !move_left;
+    wire any_dir_edge = l_edge || r_edge;
+    wire cur_dir      = r_edge;
+    wire [9:0] dash_spd = dash_is_back ? 10'd8 : 10'd9;
+
+    assign is_dashing = (dash_tmr != 4'd0) && !move_lock;
     assign height = is_ko ? KO_H : (is_crouching ? CROUCH_H : STAND_H);
 
     // Combinational next-position helpers
@@ -96,15 +118,27 @@ module fighter_physics #(
                 x_cand = STAGE_RIGHT;
             else
                 x_cand = x_kb_raw[9:0];
+        end else if (!move_lock && !want_crouch && (dash_tmr != 4'd0)) begin
+            if (!dash_dir) begin
+                if (x > (STAGE_LEFT + dash_spd))
+                    x_cand = x - dash_spd;
+                else
+                    x_cand = STAGE_LEFT;
+            end else begin
+                if ((x + dash_spd) < STAGE_RIGHT)
+                    x_cand = x + dash_spd;
+                else
+                    x_cand = STAGE_RIGHT;
+            end
         end else if (!move_lock && !want_crouch) begin
             if (move_left && !move_right) begin
-                if (x > (STAGE_LEFT + WALK_SPEED))
-                    x_cand = x - WALK_SPEED;
+                if (x > (STAGE_LEFT + walk_spd))
+                    x_cand = x - walk_spd;
                 else
                     x_cand = STAGE_LEFT;
             end else if (move_right && !move_left) begin
-                if ((x + WALK_SPEED) < STAGE_RIGHT)
-                    x_cand = x + WALK_SPEED;
+                if ((x + walk_spd) < STAGE_RIGHT)
+                    x_cand = x + walk_spd;
                 else
                     x_cand = STAGE_RIGHT;
             end
@@ -138,7 +172,16 @@ module fighter_physics #(
             on_ground    <= 1'b1;
             is_crouching <= 1'b0;
             facing_right <= INIT_FACING;
+            l_prev       <= 1'b0;
+            r_prev       <= 1'b0;
+            tap_tmr      <= 4'd0;
+            tap_dir      <= 1'b0;
+            dash_tmr     <= 4'd0;
+            dash_dir     <= 1'b0;
+            dash_is_back <= 1'b0;
         end else if (frame_tick) begin
+            l_prev <= move_left;
+            r_prev <= move_right;
             if (round_reset) begin
                 x            <= INIT_X;
                 y_bottom     <= FLOOR_Y;
@@ -147,9 +190,23 @@ module fighter_physics #(
                 on_ground    <= 1'b1;
                 is_crouching <= 1'b0;
                 facing_right <= INIT_FACING;
+                tap_tmr      <= 4'd0;
+                dash_tmr     <= 4'd0;
+                dash_is_back <= 1'b0;
             end else begin
                 // Horizontal position update
                 x <= x_cand;
+
+                // Dash timer & double-tap detector
+                if (dash_tmr != 4'd0) begin
+                    if (move_lock || want_crouch)
+                        dash_tmr <= 4'd0;
+                    else
+                        dash_tmr <= dash_tmr - 4'd1;
+                end
+
+                if (tap_tmr != 4'd0)
+                    tap_tmr <= tap_tmr - 4'd1;
 
                 // Knockback velocity impulse & friction decay
                 if (kb_pulse) begin
@@ -171,12 +228,31 @@ module fighter_physics #(
                         facing_right <= 1'b0;
                 end
 
-                // Vertical physics: jump impulse, gravity, floor landing
+                // Vertical physics: jump impulse, backstep hop, gravity, floor landing
                 if (on_ground) begin
                     if (jump && !move_lock) begin
-                        vy           <= JUMP_VEL;
+                        vy           <= jump_vel;
                         on_ground    <= 1'b0;
                         is_crouching <= 1'b0;
+                        dash_tmr     <= 4'd0;
+                    end else if (!move_lock && any_dir_edge && (dash_tmr == 4'd0)) begin
+                        if ((tap_tmr != 4'd0) && (tap_dir == cur_dir)) begin
+                            dash_tmr     <= 4'd10;
+                            dash_dir     <= cur_dir;
+                            dash_is_back <= (cur_dir != facing_right);
+                            tap_tmr      <= 4'd0;
+                            is_crouching <= 1'b0;
+                            if (cur_dir != facing_right) begin
+                                vy        <= -8'sd6; // Evade backstep hop
+                                on_ground <= 1'b0;
+                            end
+                        end else begin
+                            tap_tmr      <= 4'd14;
+                            tap_dir      <= cur_dir;
+                            vy           <= 8'sd0;
+                            y_bottom     <= FLOOR_Y;
+                            is_crouching <= crouch;
+                        end
                     end else begin
                         vy           <= 8'sd0;
                         y_bottom     <= FLOOR_Y;

@@ -26,14 +26,14 @@ module roster_rom #(
     // Player 1 port
     input  wire [1:0]  p1_char,
     input  wire        p1_pal_bank,
-    input  wire [16:0] p1_addr,
+    input  wire [15:0] p1_addr,
     output reg  [4:0]  p1_idx,
     output reg         p1_opaque,
     output reg  [15:0] p1_rgb,
     // Player 2 port
     input  wire [1:0]  p2_char,
     input  wire        p2_pal_bank,
-    input  wire [16:0] p2_addr,
+    input  wire [15:0] p2_addr,
     output reg  [4:0]  p2_idx,
     output reg         p2_opaque,
     output reg  [15:0] p2_rgb
@@ -41,22 +41,22 @@ module roster_rom #(
 
     wire [4:0] c0_a, c0_b, c1_a, c1_b, c2_a, c2_b, c3_a, c3_b;
 
-    bram_dp_rom #(.DEPTH(73728), .ADDR_W(17), .DATA_W(5), .MEM_FILE(CHAR0_MEM_FILE)) u_c0 (
+    bram_dp_rom #(.DEPTH(65536), .ADDR_W(16), .DATA_W(5), .MEM_FILE(CHAR0_MEM_FILE)) u_c0 (
         .clk(clk),
         .en_a(p1_char == 2'd0), .we_a(1'b0), .din_a(5'd0), .addr_a(p1_addr), .dout_a(c0_a),
         .en_b(p2_char == 2'd0), .we_b(1'b0), .din_b(5'd0), .addr_b(p2_addr), .dout_b(c0_b)
     );
-    bram_dp_rom #(.DEPTH(73728), .ADDR_W(17), .DATA_W(5), .MEM_FILE(CHAR1_MEM_FILE)) u_c1 (
+    bram_dp_rom #(.DEPTH(65536), .ADDR_W(16), .DATA_W(5), .MEM_FILE(CHAR1_MEM_FILE)) u_c1 (
         .clk(clk),
         .en_a(p1_char == 2'd1), .we_a(1'b0), .din_a(5'd0), .addr_a(p1_addr), .dout_a(c1_a),
         .en_b(p2_char == 2'd1), .we_b(1'b0), .din_b(5'd0), .addr_b(p2_addr), .dout_b(c1_b)
     );
-    bram_dp_rom #(.DEPTH(73728), .ADDR_W(17), .DATA_W(5), .MEM_FILE(CHAR2_MEM_FILE)) u_c2 (
+    bram_dp_rom #(.DEPTH(65536), .ADDR_W(16), .DATA_W(5), .MEM_FILE(CHAR2_MEM_FILE)) u_c2 (
         .clk(clk),
         .en_a(p1_char == 2'd2), .we_a(1'b0), .din_a(5'd0), .addr_a(p1_addr), .dout_a(c2_a),
         .en_b(p2_char == 2'd2), .we_b(1'b0), .din_b(5'd0), .addr_b(p2_addr), .dout_b(c2_b)
     );
-    bram_dp_rom #(.DEPTH(73728), .ADDR_W(17), .DATA_W(5), .MEM_FILE(CHAR3_MEM_FILE)) u_c3 (
+    bram_dp_rom #(.DEPTH(65536), .ADDR_W(16), .DATA_W(5), .MEM_FILE(CHAR3_MEM_FILE)) u_c3 (
         .clk(clk),
         .en_a(p1_char == 2'd3), .we_a(1'b0), .din_a(5'd0), .addr_a(p1_addr), .dout_a(c3_a),
         .en_b(p2_char == 2'd3), .we_b(1'b0), .din_b(5'd0), .addr_b(p2_addr), .dout_b(c3_b)

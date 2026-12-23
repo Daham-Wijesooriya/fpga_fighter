@@ -68,14 +68,14 @@ module banner_rom #(
     wire [15:0] base_addr  = {ban_id, 13'd0} - {4'd0, ban_id, 9'd0};
     wire [15:0] full_addr  = base_addr + {3'd0, local_addr};
 
-    // Stage 1: Isolated hardware BRAM 6-bit pixel-index fetch
-    wire [5:0] idx_s1;
+    // Stage 1: Isolated hardware BRAM 5-bit pixel-index fetch (10 RAMB36E1)
+    wire [4:0] idx_s1;
 
     (* dont_touch = "true" *)
     bram_rom_8b #(
         .DEPTH    (65536),
         .ADDR_W   (16),
-        .DATA_W   (6),
+        .DATA_W   (5),
         .MEM_FILE (BAN_MEM_FILE)
     ) u_ban_bram (
         .clk  (clk),
@@ -84,8 +84,9 @@ module banner_rom #(
         .dout (idx_s1)
     );
 
-    // Stage 2: Compact 64-entry RGB565 palette lookup (distributed/LUT, saves 1 RAMB18E1)
-    reg [15:0] pal_rom [0:63];
+    // Stage 2: Compact 32-entry RGB565 palette LUT (distributed, 0 RAMB18E1)
+    (* rom_style = "distributed" *)
+    reg [15:0] pal_rom [0:31];
 
     initial begin
         $readmemh(PAL_MEM_FILE, pal_rom);
@@ -95,7 +96,7 @@ module banner_rom #(
 
     always @(posedge clk) begin
         in_s1         <= in_box;
-        banner_active <= in_s1 && (idx_s1 != 6'd0);
+        banner_active <= in_s1 && (idx_s1 != 5'd0);
         banner_rgb    <= pal_rom[idx_s1];
     end
 

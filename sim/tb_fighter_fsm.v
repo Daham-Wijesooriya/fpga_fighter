@@ -18,6 +18,7 @@ module tb_fighter_fsm;
     localparam [2:0] ST_KO      = 3'd7;
 
     reg        clk, rst_n, frame_tick, round_reset, match_reset, round_over;
+    reg  [1:0] char_id, opp_char_id;
     reg        move_left, move_right, attack_btn, kick_btn, special_btn, super_btn;
     reg  [9:0] x, y_bottom;
     reg  [7:0] height;
@@ -42,6 +43,8 @@ module tb_fighter_fsm;
         .round_reset    (round_reset),
         .match_reset    (match_reset),
         .round_over     (round_over),
+        .char_id        (char_id),
+        .opp_char_id    (opp_char_id),
         .move_left      (move_left),
         .move_right     (move_right),
         .attack_btn     (attack_btn),
@@ -114,6 +117,8 @@ module tb_fighter_fsm;
         round_reset    = 1'b0;
         match_reset    = 1'b0;
         round_over     = 1'b0;
+        char_id        = 2'd0;
+        opp_char_id    = 2'd0;
         move_left      = 1'b0;
         move_right     = 1'b0;
         attack_btn     = 1'b0;
@@ -290,8 +295,25 @@ module tb_fighter_fsm;
             errors = errors + 1;
         end
 
+        // 7. Per-character archetype checks (Brawler damage & Striker kick reach)
+        round_reset = 1'b1; step_frames(1); round_reset = 1'b0;
+        opp_char_id = 2'd2; // Brawler punch = 13 dmg
+        got_hit = 1'b1; step_frames(1); got_hit = 1'b0;
+        if (hp != 8'd87) begin
+            $display("FAIL: Brawler punch expected hp=87, got %0d", hp);
+            errors = errors + 1;
+        end
+        round_reset = 1'b1; step_frames(1); round_reset = 1'b0;
+        char_id = 2'd3; opp_char_id = 2'd0; // Striker kick reach = 70 px
+        kick_btn = 1'b1; step_frames(1); kick_btn = 1'b0;
+        step_frames(6);
+        if ((atk_x1 - atk_x0) != 10'd70) begin
+            $display("FAIL: Striker kick reach expected 70, got %0d", (atk_x1 - atk_x0));
+            errors = errors + 1;
+        end
+
         if (errors == 0)
-            $display("[tb_fighter_fsm] PASS: special, chain cancels, combo scaling, block, KO, round/match reset");
+            $display("[tb_fighter_fsm] PASS: special, chain cancels, combo scaling, archetypes, block, KO, round/match reset");
         else
             $display("[tb_fighter_fsm] FAIL: %0d error(s)", errors);
         $finish;

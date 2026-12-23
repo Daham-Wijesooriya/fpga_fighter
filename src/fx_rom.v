@@ -101,13 +101,14 @@ module fx_rom #(
 
     wire [13:0] fx_addr = in_any ? {sel_id, sel_ty, sel_tx} : 14'd0;
 
-    // Stage 1: Isolated hardware BRAM pixel-index fetch (~4 RAMB36E1)
-    wire [7:0] idx_s1;
+    // Stage 1: Isolated hardware BRAM 6-bit pixel-index fetch (3 RAMB36E1)
+    wire [5:0] idx_s1;
 
     (* dont_touch = "true" *)
     bram_rom_8b #(
-        .DEPTH    (12288),
+        .DEPTH    (16384),
         .ADDR_W   (14),
+        .DATA_W   (6),
         .MEM_FILE (FX_MEM_FILE)
     ) u_fx_bram (
         .clk  (clk),
@@ -116,9 +117,9 @@ module fx_rom #(
         .dout (idx_s1)
     );
 
-    // Stage 2: Hardware BRAM 256-color RGB565 palette lookup (1 RAMB18E1)
-    (* rom_style = "block" *)
-    reg [15:0] pal_rom [0:255];
+    // Stage 2: Compact 64-entry RGB565 palette LUT (distributed, 0 RAMB18E1)
+    (* rom_style = "distributed" *)
+    reg [15:0] pal_rom [0:63];
 
     initial begin
         $readmemh(PAL_MEM_FILE, pal_rom);
@@ -128,7 +129,7 @@ module fx_rom #(
 
     always @(posedge clk) begin
         in_s1     <= in_any;
-        fx_active <= in_s1 && (idx_s1 != 8'd0);
+        fx_active <= in_s1 && (idx_s1 != 6'd0);
         fx_rgb    <= pal_rom[idx_s1];
     end
 

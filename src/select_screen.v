@@ -82,6 +82,8 @@ module select_screen (
                 "G": case (r) 3'd0,3'd6: glyph_row=5'b01110; 3'd3: glyph_row=5'b10111; 3'd4,3'd5: glyph_row=5'b10001; default: glyph_row=5'b10000; endcase
                 "H": case (r) 3'd3: glyph_row=5'b11111; default: glyph_row=5'b10001; endcase
                 "I": case (r) 3'd0,3'd6: glyph_row=5'b11111; default: glyph_row=5'b00100; endcase
+                "J": case (r) 3'd0: glyph_row=5'b11111; 3'd4: glyph_row=5'b10010; 3'd5: glyph_row=5'b10010; 3'd6: glyph_row=5'b01100; default: glyph_row=5'b00010; endcase
+                "K": case (r) 3'd0,3'd6: glyph_row=5'b10001; 3'd1,3'd5: glyph_row=5'b10010; 3'd2,3'd4: glyph_row=5'b10100; 3'd3: glyph_row=5'b11000; default: glyph_row=5'b00000; endcase
                 "L": case (r) 3'd6: glyph_row=5'b11111; default: glyph_row=5'b10000; endcase
                 "M": case (r) 3'd1: glyph_row=5'b11011; 3'd2: glyph_row=5'b10101; default: glyph_row=5'b10001; endcase
                 "N": case (r) 3'd1: glyph_row=5'b11001; 3'd2: glyph_row=5'b10101; 3'd3: glyph_row=5'b10011; default: glyph_row=5'b10001; endcase
@@ -91,6 +93,7 @@ module select_screen (
                 "S": case (r) 3'd0,3'd3,3'd6: glyph_row=5'b01111; 3'd1,3'd2: glyph_row=5'b10000; default: glyph_row=5'b00001; endcase
                 "T": case (r) 3'd0: glyph_row=5'b11111; default: glyph_row=5'b00100; endcase
                 "U": case (r) 3'd6: glyph_row=5'b01110; default: glyph_row=5'b10001; endcase
+                "W": case (r) 3'd4: glyph_row=5'b10101; 3'd5: glyph_row=5'b11011; default: glyph_row=5'b10001; endcase
                 "Y": case (r) 3'd0,3'd1: glyph_row=5'b10001; 3'd2: glyph_row=5'b01010; default: glyph_row=5'b00100; endcase
                 "0": case (r) 3'd0,3'd6: glyph_row=5'b01110; 3'd2: glyph_row=5'b10011; 3'd3: glyph_row=5'b10101; 3'd4: glyph_row=5'b11001; default: glyph_row=5'b10001; endcase
                 "1": case (r) 3'd0: glyph_row=5'b00100; 3'd1: glyph_row=5'b01100; 3'd6: glyph_row=5'b11111; default: glyph_row=5'b00100; endcase
@@ -278,6 +281,85 @@ module select_screen (
     wire       p2r_on = in_p2_rdy_tx && (p2r_cx[3:1] < 3'd5) && p2r_b[3'd4 - p2r_cx[3:1]];
 
     // -------------------------------------------------------------------------
+    // GM_SELECT Center VS Stat Panel (x=[176..464), y=[410..478))
+    //   2x2 (10x14 px) even-aligned font so every stroke is crisp on BOTH
+    //   native 640x480 FPGA VGA and 320x240 SIM_HALF_RES=1 Verilator sim.
+    // -------------------------------------------------------------------------
+    wire in_sp_box = (pixel_x >= 10'd176) && (pixel_x < 10'd464) &&
+                     (pixel_y >= 10'd410) && (pixel_y < 10'd478);
+    wire in_sp_cut = in_sp_box && !is_cut(pixel_x, pixel_y, 10'd176, 10'd464, 10'd410, 10'd478);
+    wire in_sp_in  = (pixel_x >= 10'd178) && (pixel_x < 10'd462) &&
+                     (pixel_y >= 10'd412) && (pixel_y < 10'd476);
+    wire in_sp_mid = in_sp_in && (pixel_x >= 10'd319) && (pixel_x < 10'd322);
+
+    wire       sp_is_p2   = (pixel_x >= 10'd322);
+    wire [1:0] sp_char_id = sp_is_p2 ? p2_char : p1_char;
+    // Even origins (178 & 322) ensure 2x2 pixel alignment in SIM_HALF_RES=1
+    wire [9:0] sp_hx      = sp_is_p2 ? (pixel_x - 10'd322) : (pixel_x - 10'd178); // 0..140
+
+    // Fighter name (2x2 = 10x14 px, 12 px stride, max 7 chars = 84 px, y=[412..426))
+    wire in_sp_name = in_sp_in && !in_sp_mid &&
+                      (pixel_y >= 10'd412) && (pixel_y < 10'd426) &&
+                      (sp_hx >= 10'd28) && (sp_hx < 10'd112);
+    wire [9:0] sp_nx   = in_sp_name ? (sp_hx - 10'd28) : 10'd0;
+    wire [9:0] sp_ny   = pixel_y - 10'd412;
+    wire [8:0] sp_ndr  = div12_rem(sp_nx);
+    wire [2:0] sp_nc   = sp_ndr[6:4]; // 0..6
+    wire [3:0] sp_ncx  = sp_ndr[3:0]; // 0..11
+    reg  [7:0] sp_nch;
+    always @(*) begin
+        case (sp_char_id)
+            2'd0: case (sp_nc) 3'd1:sp_nch="R"; 3'd2:sp_nch="Y"; 3'd3:sp_nch="U"; 3'd4:sp_nch="J"; 3'd5:sp_nch="I"; default:sp_nch=" "; endcase
+            2'd1: case (sp_nc) 3'd1:sp_nch="C"; 3'd2:sp_nch="Y"; 3'd3:sp_nch="B"; 3'd4:sp_nch="E"; 3'd5:sp_nch="R"; default:sp_nch=" "; endcase
+            2'd2: case (sp_nc) 3'd0:sp_nch="B"; 3'd1:sp_nch="R"; 3'd2:sp_nch="A"; 3'd3:sp_nch="W"; 3'd4:sp_nch="L"; 3'd5:sp_nch="E"; 3'd6:sp_nch="R"; default:sp_nch=" "; endcase
+            default: case (sp_nc) 3'd0:sp_nch="S"; 3'd1:sp_nch="T"; 3'd2:sp_nch="R"; 3'd3:sp_nch="I"; 3'd4:sp_nch="K"; 3'd5:sp_nch="E"; 3'd6:sp_nch="R"; default:sp_nch=" "; endcase
+        endcase
+    end
+    wire [4:0] sp_nb   = glyph_row(sp_nch, sp_ny[3:1]);
+    wire       sp_n_on = in_sp_name && (sp_ncx[3:1] < 3'd5) && sp_nb[3'd4 - sp_ncx[3:1]];
+
+    // Stat rows (each 14 px tall + 2 px gap, even Y origins: 428 / 444 / 460)
+    wire in_sr0 = (pixel_y >= 10'd428) && (pixel_y < 10'd442);
+    wire in_sr1 = (pixel_y >= 10'd444) && (pixel_y < 10'd458);
+    wire in_sr2 = (pixel_y >= 10'd460) && (pixel_y < 10'd474);
+    wire in_sry = in_sp_in && !in_sp_mid && (in_sr0 || in_sr1 || in_sr2);
+    wire [9:0] sp_ry = in_sr0 ? (pixel_y - 10'd428) :
+                       in_sr1 ? (pixel_y - 10'd444) : (pixel_y - 10'd460);
+
+    // Labels (2x2 = 10x14 px, 3 x 12 = 36 px at sp_hx=[6..42))
+    wire in_sp_lbl = in_sry && (sp_hx >= 10'd6) && (sp_hx < 10'd42);
+    wire [9:0] sp_lx   = in_sp_lbl ? (sp_hx - 10'd6) : 10'd0;
+    wire [8:0] sp_ldr  = div12_rem(sp_lx);
+    wire [1:0] sp_lc   = sp_ldr[5:4]; // 0..2
+    wire [3:0] sp_lcx  = sp_ldr[3:0]; // 0..11
+    reg  [7:0] sp_lch;
+    always @(*) begin
+        if (in_sr0)      case (sp_lc) 2'd0:sp_lch="S"; 2'd1:sp_lch="P"; default:sp_lch="D"; endcase
+        else if (in_sr1) case (sp_lc) 2'd0:sp_lch="P"; 2'd1:sp_lch="W"; default:sp_lch="R"; endcase
+        else             case (sp_lc) 2'd0:sp_lch="R"; 2'd1:sp_lch="N"; default:sp_lch="G"; endcase
+    end
+    wire [4:0] sp_lb   = glyph_row(sp_lch, sp_ry[3:1]);
+    wire       sp_l_on = in_sp_lbl && (sp_lcx[3:1] < 3'd5) && sp_lb[3'd4 - sp_lcx[3:1]];
+
+    // 5-tick stat bar at sp_hx=[50..130) (16 px per tick: 12 px lit + 4 px gap, 10 px tall)
+    wire in_sp_bar = in_sry && (sp_hx >= 10'd50) && (sp_hx < 10'd130) &&
+                     (sp_ry >= 10'd2) && (sp_ry < 10'd12);
+    wire [9:0] sp_bx   = sp_hx - 10'd50; // 0..79
+    wire [2:0] sp_tick = sp_bx[6:4];     // 0..4
+    wire       sp_gap  = (sp_bx[3:0] >= 4'd12);
+
+    // Character stats (1..5):
+    //   0 Ryuji:   SPD=3, PWR=3, RNG=3
+    //   1 Cyber:   SPD=5, PWR=2, RNG=3
+    //   2 Brawler: SPD=2, PWR=5, RNG=3
+    //   3 Striker: SPD=4, PWR=4, RNG=5
+    wire [2:0] st_spd = (sp_char_id == 2'd1) ? 3'd5 : (sp_char_id == 2'd2) ? 3'd2 : (sp_char_id == 2'd3) ? 3'd4 : 3'd3;
+    wire [2:0] st_pwr = (sp_char_id == 2'd1) ? 3'd2 : (sp_char_id == 2'd2) ? 3'd5 : (sp_char_id == 2'd3) ? 3'd4 : 3'd3;
+    wire [2:0] st_rng = (sp_char_id == 2'd3) ? 3'd5 : 3'd3;
+    wire [2:0] st_val = in_sr0 ? st_spd : (in_sr1 ? st_pwr : st_rng);
+    wire       sp_t_lit = (sp_tick < st_val);
+
+    // -------------------------------------------------------------------------
     // GM_MATCH_OVER Championship Panel
     // -------------------------------------------------------------------------
     wire in_mo_r = (pixel_x >= 10'd112) && (pixel_x < 10'd528) && (pixel_y >= 10'd128) && (pixel_y < 10'd304);
@@ -401,6 +483,20 @@ module select_screen (
             end else if (in_p2_rdy_bg) begin
                 ui_active = 1'b1;
                 ui_rgb    = p2r_on ? (flash_bit ? COL_WHITE : COL_READY) : COL_INK;
+            end else if (in_sp_cut) begin
+                ui_active = 1'b1;
+                if (!in_sp_in)
+                    ui_rgb = sp_is_p2 ? COL_NEON_PINK : COL_NEON_CYAN;
+                else if (in_sp_mid)
+                    ui_rgb = COL_GOLD;
+                else if (sp_n_on)
+                    ui_rgb = sp_is_p2 ? COL_PINK_CORE : COL_CYAN_CORE;
+                else if (sp_l_on)
+                    ui_rgb = COL_SILVER;
+                else if (in_sp_bar && !sp_gap)
+                    ui_rgb = sp_t_lit ? (sp_is_p2 ? COL_NEON_PINK : COL_NEON_CYAN) : 16'h18E5;
+                else
+                    ui_rgb = COL_PANEL_BG;
             end
         end else if (game_mode == GM_MATCH_OVER) begin
             if (in_mo_b) begin

@@ -21,6 +21,7 @@ module top_fighter #(
     parameter integer SIM_HALF_RES   = 0, // 0 = 640x480; 1 = 320x240 stepped-by-2 Verilator fast mode
     parameter START_IN_SELECT        = 1, // 1 = boot to Character/Color Select; 0 = direct fight
     parameter BG_MEM_FILE      = "bg_stage.mem",
+    parameter BG_HI_MEM_FILE   = "bg_stage_hi.mem",
     parameter BG_PAL_MEM_FILE  = "bg_palette.mem",
     parameter CHAR0_MEM_FILE   = "char0_sprites.mem",
     parameter CHAR1_MEM_FILE   = "char1_sprites.mem",
@@ -32,6 +33,7 @@ module top_fighter #(
     parameter UI_MEM_FILE      = "ui_art.mem",
     parameter UI_PAL_FILE      = "ui_palette.mem",
     parameter SEL_BG_MEM_FILE  = "select_bg.mem",
+    parameter SEL_BG_HI_FILE   = "select_bg_hi.mem",
     parameter SEL_BG_PAL_FILE  = "select_bg_palette.mem",
     parameter BAN_MEM_FILE     = "banners.mem",
     parameter BAN_PAL_MEM_FILE = "banner_palette.mem",
@@ -258,6 +260,8 @@ module top_fighter #(
 
     wire combat_tick = frame_tick && (!hitstop_active || any_reset);
 
+    wire p1_dashing, p2_dashing;
+
     fighter_physics #(
         .INIT_X      (10'd140),
         .INIT_FACING (1'b1)
@@ -266,6 +270,7 @@ module top_fighter #(
         .rst_n        (rst_n),
         .frame_tick   (combat_tick),
         .round_reset  (any_reset),
+        .char_id      (p1_char),
         .move_left    (p1_left),
         .move_right   (p1_right),
         .jump         (p1_jump),
@@ -283,7 +288,8 @@ module top_fighter #(
         .height       (p1_h),
         .on_ground    (p1_on_ground),
         .is_crouching (p1_crouching),
-        .facing_right (p1_facing)
+        .facing_right (p1_facing),
+        .is_dashing   (p1_dashing)
     );
 
     fighter_physics #(
@@ -294,6 +300,7 @@ module top_fighter #(
         .rst_n        (rst_n),
         .frame_tick   (combat_tick),
         .round_reset  (any_reset),
+        .char_id      (p2_char),
         .move_left    (kb_p2_left),
         .move_right   (kb_p2_right),
         .jump         (kb_p2_jump),
@@ -311,7 +318,8 @@ module top_fighter #(
         .height       (p2_h),
         .on_ground    (p2_on_ground),
         .is_crouching (p2_crouching),
-        .facing_right (p2_facing)
+        .facing_right (p2_facing),
+        .is_dashing   (p2_dashing)
     );
 
     fighter_fsm u_p1_fsm (
@@ -321,6 +329,8 @@ module top_fighter #(
         .round_reset    (round_reset),
         .match_reset    (match_reset),
         .round_over     (combat_frozen),
+        .char_id        (p1_char),
+        .opp_char_id    (p2_char),
         .move_left      (p1_left),
         .move_right     (p1_right),
         .attack_btn     (kb_p1_attack),
@@ -370,6 +380,8 @@ module top_fighter #(
         .round_reset    (round_reset),
         .match_reset    (match_reset),
         .round_over     (combat_frozen),
+        .char_id        (p2_char),
+        .opp_char_id    (p1_char),
         .move_left      (kb_p2_left),
         .move_right     (kb_p2_right),
         .attack_btn     (kb_p2_attack),
@@ -459,31 +471,45 @@ module top_fighter #(
         .match_reset  (match_reset)
     );
 
-    // 60 Hz frame counter, KO fall animation timers & landing/impact edge trackers
+    // 60 Hz frame counter, KO/Super drama timers, dash dust & edge trackers
     reg [5:0] flash_cnt;
     reg       p1_gnd_d1,   p2_gnd_d1;
+    reg       p1_dash_d1,  p2_dash_d1;
     reg [4:0] p1_ko_anim,  p2_ko_anim;
     reg       p1_htog_d1,  p1_btog_d1, p2_htog_d1, p2_btog_d1;
+    reg       sup_d1,      ko_d1;
+    reg [3:0] super_dim_tmr;
+    reg [2:0] ko_flash_tmr;
 
     always @(posedge clk_100mhz or negedge rst_n) begin
         if (!rst_n) begin
-            flash_cnt   <= 6'd0;
-            p1_gnd_d1   <= 1'b1;
-            p2_gnd_d1   <= 1'b1;
-            p1_ko_anim  <= 5'd0;
-            p2_ko_anim  <= 5'd0;
-            p1_htog_d1  <= 1'b0;
-            p1_btog_d1  <= 1'b0;
-            p2_htog_d1  <= 1'b0;
-            p2_btog_d1  <= 1'b0;
+            flash_cnt     <= 6'd0;
+            p1_gnd_d1     <= 1'b1;
+            p2_gnd_d1     <= 1'b1;
+            p1_dash_d1    <= 1'b0;
+            p2_dash_d1    <= 1'b0;
+            p1_ko_anim    <= 5'd0;
+            p2_ko_anim    <= 5'd0;
+            p1_htog_d1    <= 1'b0;
+            p1_btog_d1    <= 1'b0;
+            p2_htog_d1    <= 1'b0;
+            p2_btog_d1    <= 1'b0;
+            sup_d1        <= 1'b0;
+            ko_d1         <= 1'b0;
+            super_dim_tmr <= 4'd0;
+            ko_flash_tmr  <= 3'd0;
         end else if (frame_tick) begin
             flash_cnt   <= flash_cnt + 6'd1;
             p1_gnd_d1   <= p1_on_ground;
             p2_gnd_d1   <= p2_on_ground;
+            p1_dash_d1  <= p1_dashing;
+            p2_dash_d1  <= p2_dashing;
             p1_htog_d1  <= p1_hit_tog;
             p1_btog_d1  <= p1_blk_tog;
             p2_htog_d1  <= p2_hit_tog;
             p2_btog_d1  <= p2_blk_tog;
+            sup_d1      <= p1_atk_super || p2_atk_super;
+            ko_d1       <= (p1_state == ST_KO) || (p2_state == ST_KO);
 
             if (any_reset || (p1_state != ST_KO))
                 p1_ko_anim <= 5'd0;
@@ -494,6 +520,21 @@ module top_fighter #(
                 p2_ko_anim <= 5'd0;
             else if (p2_ko_anim < 5'd24)
                 p2_ko_anim <= p2_ko_anim + 5'd1;
+
+            if (any_reset) begin
+                super_dim_tmr <= 4'd0;
+                ko_flash_tmr  <= 3'd0;
+            end else begin
+                if ((p1_atk_super || p2_atk_super) && !sup_d1)
+                    super_dim_tmr <= 4'd14;
+                else if (super_dim_tmr != 4'd0)
+                    super_dim_tmr <= super_dim_tmr - 4'd1;
+
+                if (((p1_state == ST_KO) || (p2_state == ST_KO)) && !ko_d1)
+                    ko_flash_tmr <= 3'd5;
+                else if (ko_flash_tmr != 3'd0)
+                    ko_flash_tmr <= ko_flash_tmr - 3'd1;
+            end
         end
     end
 
@@ -526,12 +567,14 @@ module top_fighter #(
                            ? (p1_proj_on ? p1_proj_y : p1_atky_sum[10:1])
                            : (p2_proj_on ? p2_proj_y : p2_atky_sum[10:1]);
 
-    wire p1_landed  = p1_on_ground && !p1_gnd_d1;
-    wire p2_landed  = p2_on_ground && !p2_gnd_d1;
-    wire p1_ko_slam = (p1_state == ST_KO) && (p1_ko_anim == 5'd16);
-    wire p2_ko_slam = (p2_state == ST_KO) && (p2_ko_anim == 5'd16);
-    wire cfx_trig_dust = p1_landed || p2_landed || p1_ko_slam || p2_ko_slam;
-    wire [9:0] dust_x  = (p1_landed || p1_ko_slam) ? (p1_x + 10'd32) : (p2_x + 10'd32);
+    wire p1_landed    = p1_on_ground && !p1_gnd_d1;
+    wire p2_landed    = p2_on_ground && !p2_gnd_d1;
+    wire p1_dash_edge = p1_dashing && !p1_dash_d1;
+    wire p2_dash_edge = p2_dashing && !p2_dash_d1;
+    wire p1_ko_slam   = (p1_state == ST_KO) && (p1_ko_anim == 5'd16);
+    wire p2_ko_slam   = (p2_state == ST_KO) && (p2_ko_anim == 5'd16);
+    wire cfx_trig_dust = p1_landed || p2_landed || p1_dash_edge || p2_dash_edge || p1_ko_slam || p2_ko_slam;
+    wire [9:0] dust_x  = (p1_landed || p1_dash_edge || p1_ko_slam) ? (p1_x + 10'd32) : (p2_x + 10'd32);
 
     // Apply decaying screen shake to Layer 2 & Layer 3 (keeps HUD rock-steady!)
     wire signed [10:0] sx_raw = $signed({1'b0, pixel_x}) + $signed({{7{shake_x[3]}}, shake_x});
@@ -572,8 +615,9 @@ module top_fighter #(
     wire [15:0] sel_bg_rgb;
 
     select_bg_rom #(
-        .SEL_MEM_FILE (SEL_BG_MEM_FILE),
-        .PAL_MEM_FILE (SEL_BG_PAL_FILE)
+        .SEL_MEM_FILE    (SEL_BG_MEM_FILE),
+        .SEL_HI_MEM_FILE (SEL_BG_HI_FILE),
+        .PAL_MEM_FILE    (SEL_BG_PAL_FILE)
     ) u_select_bg_rom (
         .clk        (clk_100mhz),
         .en         (video_active && (game_mode == GM_SELECT)),
@@ -635,6 +679,10 @@ module top_fighter #(
     wire [15:0] hud_rgb;
 
     hud_renderer u_hud_renderer (
+        .clk        (clk_100mhz),
+        .rst_n      (rst_n),
+        .frame_tick (frame_tick),
+        .in_select  (game_mode == GM_SELECT),
         .pixel_x    (pixel_x),
         .pixel_y    (pixel_y),
         .p1_hp      (p1_hp),
@@ -680,7 +728,7 @@ module top_fighter #(
     localparam [15:0] COL_SHIELD_OUT = 16'hFFFF; // White block shield rim
     localparam [15:0] COL_SHIELD_IN  = 16'h07FF; // Cyan block shield core
 
-    wire [16:0] p1_rom_addr,   p2_rom_addr;
+    wire [15:0] p1_rom_addr,   p2_rom_addr;
     wire [4:0]  p1_rom_idx,    p2_rom_idx;
     wire        p1_rom_opaque, p2_rom_opaque;
     wire [15:0] p1_rom_rgb,    p2_rom_rgb;
@@ -750,6 +798,7 @@ module top_fighter #(
         .ko_anim_cnt    (p1_ko_anim),
         .anim_cnt       (flash_cnt[4:0]),
         .hit_flash      (hit_flash),
+        .is_dashing     (p1_dashing),
         .rom_addr       (p1_rom_addr),
         .rom_opaque     (p1_rom_opaque),
         .rom_rgb        (p1_swapped_rgb),
@@ -772,6 +821,7 @@ module top_fighter #(
         .ko_anim_cnt    (p2_ko_anim),
         .anim_cnt       (flash_cnt[4:0]),
         .hit_flash      (hit_flash),
+        .is_dashing     (p2_dashing),
         .rom_addr       (p2_rom_addr),
         .rom_opaque     (p2_rom_opaque),
         .rom_rgb        (p2_swapped_rgb),
@@ -903,8 +953,9 @@ module top_fighter #(
     wire [15:0] bg_rgb;
 
     bg_rom #(
-        .BG_MEM_FILE  (BG_MEM_FILE),
-        .PAL_MEM_FILE (BG_PAL_MEM_FILE)
+        .BG_MEM_FILE    (BG_MEM_FILE),
+        .BG_HI_MEM_FILE (BG_HI_MEM_FILE),
+        .PAL_MEM_FILE   (BG_PAL_MEM_FILE)
     ) u_bg_rom (
         .clk        (clk_100mhz),
         .en         (video_active && (game_mode != GM_SELECT)),
@@ -915,6 +966,8 @@ module top_fighter #(
     );
 
     wire        shadow_active;
+    wire        aura_active;
+    wire [15:0] aura_rgb;
     wire        petal_active;
     wire [15:0] petal_rgb;
 
@@ -928,42 +981,51 @@ module top_fighter #(
         .p1_y_bot      (p1_y_bot),
         .p2_x          (p2_x),
         .p2_y_bot      (p2_y_bot),
+        .p1_super_max  (p1_super_val >= 8'd100),
+        .p2_super_max  (p2_super_val >= 8'd100),
+        .flash_bit     (ui_flash),
         .shadow_active (shadow_active),
+        .aura_active   (aura_active),
+        .aura_rgb      (aura_rgb),
         .petal_active  (petal_active),
         .petal_rgb     (petal_rgb)
     );
 
-    // Translucent darkened floor color for fighter drop-shadows
+    // Translucent darkened floor color for fighter drop-shadows & Super stage dim
     wire [15:0] bg_shadow_rgb = {1'b0, bg_rgb[15:12], 1'b0, bg_rgb[10:6], 1'b0, bg_rgb[4:1]};
+    wire        ko_flash_on   = (ko_flash_tmr != 3'd0) && ko_flash_tmr[0];
+    wire        sup_dim_on    = (super_dim_tmr != 4'd0);
+    wire [15:0] bg_final_rgb  = ko_flash_on ? 16'hFFE8 : (sup_dim_on ? bg_shadow_rgb : bg_rgb);
 
     // -------------------------------------------------------------------------
     // Combinational-layer 2-cycle alignment for PIX_DIV == 1 (matches 2-cycle
     // BRAM ROM pipeline so all layers stay pixel-aligned in fast Verilator sim;
     // bypassed on hardware PIX_DIV == 5 where BRAMs settle before next pix_ce)
     // -------------------------------------------------------------------------
-    wire        ui_act_a, hud_act_a, spk_act_a, dst_act_a, ptl_act_a, shd_act_a;
+    wire        ui_act_a, hud_act_a, spk_act_a, dst_act_a, ptl_act_a, shd_act_a, aur_act_a;
     wire        sh1_a, sh1e_a, sh2_a, sh2e_a, hsync_a, vsync_a, vact_a;
-    wire [15:0] ui_rgb_a, hud_rgb_a, spk_rgb_a, dst_rgb_a, ptl_rgb_a;
+    wire [15:0] ui_rgb_a, hud_rgb_a, spk_rgb_a, dst_rgb_a, ptl_rgb_a, aur_rgb_a;
 
     generate
     if (PIX_DIV == 1) begin : gen_sim_align_2c
         reg        ui_a1, ui_a2, hd_a1, hd_a2, sp_a1, sp_a2, du_a1, du_a2;
-        reg        pt_a1, pt_a2, sd_a1, sd_a2, s1_1, s1_2, s1e_1, s1e_2;
+        reg        pt_a1, pt_a2, sd_a1, sd_a2, au_a1, au_a2, s1_1, s1_2, s1e_1, s1e_2;
         reg        s2_1, s2_2, s2e_1, s2e_2, hs_1, hs_2, vs_1, vs_2, va_1, va_2;
-        reg [15:0] ui_r1, ui_r2, hd_r1, hd_r2, sp_r1, sp_r2, du_r1, du_r2, pt_r1, pt_r2;
+        reg [15:0] ui_r1, ui_r2, hd_r1, hd_r2, sp_r1, sp_r2, du_r1, du_r2, pt_r1, pt_r2, au_r1, au_r2;
 
         always @(posedge clk_100mhz or negedge rst_n) begin
             if (!rst_n) begin
                 ui_a1 <= 1'b0; ui_a2 <= 1'b0; hd_a1 <= 1'b0; hd_a2 <= 1'b0;
                 sp_a1 <= 1'b0; sp_a2 <= 1'b0; du_a1 <= 1'b0; du_a2 <= 1'b0;
                 pt_a1 <= 1'b0; pt_a2 <= 1'b0; sd_a1 <= 1'b0; sd_a2 <= 1'b0;
+                au_a1 <= 1'b0; au_a2 <= 1'b0;
                 s1_1  <= 1'b0; s1_2  <= 1'b0; s1e_1 <= 1'b0; s1e_2 <= 1'b0;
                 s2_1  <= 1'b0; s2_2  <= 1'b0; s2e_1 <= 1'b0; s2e_2 <= 1'b0;
                 hs_1  <= 1'b1; hs_2  <= 1'b1; vs_1  <= 1'b1; vs_2  <= 1'b1;
                 va_1  <= 1'b0; va_2  <= 1'b0;
                 ui_r1 <= 16'd0; ui_r2 <= 16'd0; hd_r1 <= 16'd0; hd_r2 <= 16'd0;
                 sp_r1 <= 16'd0; sp_r2 <= 16'd0; du_r1 <= 16'd0; du_r2 <= 16'd0;
-                pt_r1 <= 16'd0; pt_r2 <= 16'd0;
+                pt_r1 <= 16'd0; pt_r2 <= 16'd0; au_r1 <= 16'd0; au_r2 <= 16'd0;
             end else begin
                 ui_a1 <= ui_active;     ui_a2 <= ui_a1;
                 hd_a1 <= hud_active;    hd_a2 <= hd_a1;
@@ -971,6 +1033,7 @@ module top_fighter #(
                 du_a1 <= dust_active;   du_a2 <= du_a1;
                 pt_a1 <= petal_active;  pt_a2 <= pt_a1;
                 sd_a1 <= shadow_active; sd_a2 <= sd_a1;
+                au_a1 <= aura_active;   au_a2 <= au_a1;
                 s1_1  <= in_p1_shield;  s1_2  <= s1_1;
                 s1e_1 <= in_p1_sh_edge; s1e_2 <= s1e_1;
                 s2_1  <= in_p2_shield;  s2_2  <= s2_1;
@@ -983,6 +1046,7 @@ module top_fighter #(
                 sp_r1 <= spark_rgb;     sp_r2 <= sp_r1;
                 du_r1 <= dust_rgb;      du_r2 <= du_r1;
                 pt_r1 <= petal_rgb;     pt_r2 <= pt_r1;
+                au_r1 <= aura_rgb;      au_r2 <= au_r1;
             end
         end
 
@@ -992,6 +1056,7 @@ module top_fighter #(
         assign dst_act_a = du_a2;  assign dst_rgb_a = du_r2;
         assign ptl_act_a = pt_a2;  assign ptl_rgb_a = pt_r2;
         assign shd_act_a = sd_a2;
+        assign aur_act_a = au_a2;  assign aur_rgb_a = au_r2;
         assign sh1_a     = s1_2;   assign sh1e_a    = s1e_2;
         assign sh2_a     = s2_2;   assign sh2e_a    = s2e_2;
         assign hsync_a   = hs_2;   assign vsync_a   = vs_2;   assign vact_a = va_2;
@@ -1002,6 +1067,7 @@ module top_fighter #(
         assign dst_act_a = dust_active;   assign dst_rgb_a = dust_rgb;
         assign ptl_act_a = petal_active;  assign ptl_rgb_a = petal_rgb;
         assign shd_act_a = shadow_active;
+        assign aur_act_a = aura_active;   assign aur_rgb_a = aura_rgb;
         assign sh1_a     = in_p1_shield;  assign sh1e_a    = in_p1_sh_edge;
         assign sh2_a     = in_p2_shield;  assign sh2e_a    = in_p2_sh_edge;
         assign hsync_a   = hsync_raw;     assign vsync_a   = vsync_raw; assign vact_a = video_active;
@@ -1049,10 +1115,12 @@ module top_fighter #(
             comp_rgb = dst_rgb_a;
         end else if (ptl_act_a) begin
             comp_rgb = ptl_rgb_a;
+        end else if (aur_act_a) begin
+            comp_rgb = aur_rgb_a;
         end else if (shd_act_a) begin
             comp_rgb = bg_shadow_rgb;
         end else begin
-            comp_rgb = bg_rgb;
+            comp_rgb = bg_final_rgb;
         end
     end
 

@@ -17,9 +17,10 @@ module tb_fighter_physics;
     reg  [9:0] opp_x, opp_y_bottom;
     reg  [7:0] opp_height;
 
+    reg  [1:0] char_id;
     wire [9:0] x, y_bottom;
     wire [7:0] height;
-    wire       on_ground, is_crouching, facing_right;
+    wire       on_ground, is_crouching, facing_right, is_dashing;
 
     fighter_physics #(
         .INIT_X      (10'd140),
@@ -29,6 +30,7 @@ module tb_fighter_physics;
         .rst_n        (rst_n),
         .frame_tick   (frame_tick),
         .round_reset  (round_reset),
+        .char_id      (char_id),
         .move_left    (move_left),
         .move_right   (move_right),
         .jump         (jump),
@@ -46,7 +48,8 @@ module tb_fighter_physics;
         .height       (height),
         .on_ground    (on_ground),
         .is_crouching (is_crouching),
-        .facing_right (facing_right)
+        .facing_right (facing_right),
+        .is_dashing   (is_dashing)
     );
 
     initial begin
@@ -77,6 +80,7 @@ module tb_fighter_physics;
         rst_n        = 1'b0;
         frame_tick   = 1'b0;
         round_reset  = 1'b0;
+        char_id      = 2'd0;
         move_left    = 1'b0;
         move_right   = 1'b0;
         jump         = 1'b0;
@@ -178,8 +182,35 @@ module tb_fighter_physics;
             errors = errors + 1;
         end
 
+        // 8. Double-tap forward dash & per-char movement speed check
+        move_right = 1'b1; step_frames(1); move_right = 1'b0; step_frames(2);
+        move_right = 1'b1; step_frames(1); move_right = 1'b0;
+        if (!is_dashing) begin
+            $display("FAIL: double-tap right did not trigger dash");
+            errors = errors + 1;
+        end
+        saved_x = x;
+        step_frames(3);
+        if ((x - saved_x) < 10'd20) begin
+            $display("FAIL: dash burst too slow (%0d -> %0d)", saved_x, x);
+            errors = errors + 1;
+        end
+        round_reset = 1'b1; step_frames(1); round_reset = 1'b0;
+        char_id = 2'd2; saved_x = x; // Brawler speed 3
+        move_right = 1'b1; step_frames(2); move_right = 1'b0;
+        if ((x - saved_x) != 10'd6) begin
+            $display("FAIL: Brawler speed expected +6 in 2f, got %0d", (x - saved_x));
+            errors = errors + 1;
+        end
+        char_id = 2'd1; saved_x = x; // Cyber speed 5
+        move_right = 1'b1; step_frames(2); move_right = 1'b0;
+        if ((x - saved_x) != 10'd10) begin
+            $display("FAIL: Cyber speed expected +10 in 2f, got %0d", (x - saved_x));
+            errors = errors + 1;
+        end
+
         if (errors == 0)
-            $display("[tb_fighter_physics] PASS: walk, clamp, pushbox, jump, crouch, lock, knockback, KO & reset");
+            $display("[tb_fighter_physics] PASS: walk, clamp, pushbox, jump, crouch, dash, char speeds, lock, knockback, KO & reset");
         else
             $display("[tb_fighter_physics] FAIL: %0d error(s)", errors);
         $finish;

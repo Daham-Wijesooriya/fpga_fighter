@@ -12,8 +12,9 @@
 `timescale 1ns / 1ps
 
 module bg_rom #(
-    parameter BG_MEM_FILE  = "bg_stage.mem",
-    parameter PAL_MEM_FILE = "bg_palette.mem"
+    parameter BG_MEM_FILE    = "bg_stage.mem",
+    parameter BG_HI_MEM_FILE = "bg_stage_hi.mem",
+    parameter PAL_MEM_FILE   = "bg_palette.mem"
 ) (
     input  wire              clk,
     input  wire              en,
@@ -38,29 +39,46 @@ module bg_rom #(
     // bg_y * 320 + bg_x = (bg_y * 256) + (bg_y * 64) + bg_x (zero DSPs)
     wire [16:0] addr = {1'b0, bg_y, 8'd0} + {3'd0, bg_y, 6'd0} + {8'd0, bg_x};
 
-    wire [5:0] bg_idx;
+    wire [5:0] bg_lo_idx, bg_hi_idx;
 
+    (* dont_touch = "true" *)
     bram_rom_8b #(
-        .DEPTH    (76800),
-        .ADDR_W   (17),
+        .DEPTH    (65536),
+        .ADDR_W   (16),
         .DATA_W   (6),
         .MEM_FILE (BG_MEM_FILE)
-    ) u_bg_mem (
+    ) u_bg_lo (
         .clk  (clk),
-        .en   (en),
-        .addr (addr),
-        .dout (bg_idx)
+        .en   (en && !addr[16]),
+        .addr (addr[15:0]),
+        .dout (bg_lo_idx)
     );
 
+    (* dont_touch = "true" *)
+    bram_rom_8b #(
+        .DEPTH    (16384),
+        .ADDR_W   (14),
+        .DATA_W   (6),
+        .MEM_FILE (BG_HI_MEM_FILE)
+    ) u_bg_hi (
+        .clk  (clk),
+        .en   (en && addr[16]),
+        .addr (addr[13:0]),
+        .dout (bg_hi_idx)
+    );
+
+    (* rom_style = "distributed" *)
     reg [15:0] pal_rom [0:63];
 
     initial begin
         $readmemh(PAL_MEM_FILE, pal_rom);
     end
 
-    reg en_s1;
+    reg en_s1, bank_s1;
+    wire [5:0] bg_idx = bank_s1 ? bg_hi_idx : bg_lo_idx;
     always @(posedge clk) begin
-        en_s1 <= en;
+        en_s1   <= en;
+        bank_s1 <= addr[16];
         if (en_s1)
             bg_rgb <= pal_rom[bg_idx];
     end

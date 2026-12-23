@@ -58,16 +58,17 @@ module proj_rom #(
     wire [9:0] ly_full = in_p1 ? (pixel_y - p1_y0) : (pixel_y - p2_y0);
 
     // Flip horizontally when moving left (raw art faces right!)
-    wire [5:0] tx = sel_dr ? lx_full[5:0] : (6'd63 - lx_full[5:0]);
-    wire [4:0] ty = ly_full[4:0];
-    wire [2:0] frame_id = {(sel_st == 2'd1), anim_cnt[3:2]};
-    wire [13:0] rom_addr = {frame_id, ty, tx};
+    wire [5:0]  tx = sel_dr ? lx_full[5:0] : (6'd63 - lx_full[5:0]);
+    wire [4:0]  ty = ly_full[4:0];
+    wire [12:0] rom_addr = {anim_cnt[3:2], ty, tx};
 
-    wire [7:0] rom_idx;
+    wire [5:0] rom_idx;
 
+    (* dont_touch = "true" *)
     bram_rom_8b #(
-        .DEPTH    (16384),
-        .ADDR_W   (14),
+        .DEPTH    (8192),
+        .ADDR_W   (13),
+        .DATA_W   (6),
         .MEM_FILE (PROJ_MEM_FILE)
     ) u_proj_mem (
         .clk  (clk),
@@ -76,7 +77,8 @@ module proj_rom #(
         .dout (rom_idx)
     );
 
-    reg [15:0] pal_rom [0:255];
+    (* rom_style = "distributed" *)
+    reg [15:0] pal_rom [0:127];
     initial begin
         $readmemh(PAL_MEM_FILE, pal_rom);
     end
@@ -84,15 +86,16 @@ module proj_rom #(
     reg        in_s1, in_s2;
     reg [1:0]  st_s1, st_s2;
     reg [15:0] raw_rgb;
+    wire [6:0] pal_addr = {(st_s1 == 2'd1), rom_idx};
 
     always @(posedge clk) begin
-        in_s1   <= in_any;
-        st_s1   <= sel_st;
+        in_s1       <= in_any;
+        st_s1       <= sel_st;
 
-        in_s2   <= in_s1;
-        st_s2   <= st_s1;
-        proj_active <= in_s1 && (rom_idx != 8'd0);
-        raw_rgb <= pal_rom[rom_idx];
+        in_s2       <= in_s1;
+        st_s2       <= st_s1;
+        proj_active <= in_s1 && (rom_idx != 6'd0);
+        raw_rgb     <= pal_rom[pal_addr];
     end
 
     // Apply palette_swap only for Jade (2) & Solar (3); Blue (0) & Pink (1) are native!
