@@ -33,7 +33,9 @@ module tb_vga_ppm;
     // -------------------------------------------------------------------------
     // Device Under Test
     // -------------------------------------------------------------------------
-    top_fighter dut (
+    top_fighter #(
+        .START_IN_SELECT (0)
+    ) dut (
         .clk_100mhz (clk_100mhz),
         .rst_n      (rst_n),
         .ps2_clk    (ps2_clk),

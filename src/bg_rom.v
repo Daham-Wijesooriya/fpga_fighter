@@ -1,9 +1,10 @@
 // =============================================================================
 // Module: bg_rom
 // Description:
-//   Synchronous Block RAM stage background ROM storing a 320x240 16-bit RGB565
-//   image (76,800 x 16-bit = ~35 RAMB36E1 on Zynq-7020), integer-scaled 2x2
-//   to 640x480 VGA. Clocked at 125 MHz (settled 4 cycles before pix_ce).
+//   6-bit indexed synchronous Block RAM stage background ROM (320x240 =
+//   76,800 entries -> 18 RAMB36E1, saving 6 BRAMs vs 8-bit) +
+//   64-entry RGB565 palette ROM, integer-scaled 2x2 to 640x480 VGA with
+//   skyline parallax. 2-cycle registered read on clk (125 MHz).
 // Target: NI/Digilent DSDB (Xilinx Zynq-7020, xc7z020clg484-1)
 // Standard: Synthesizable Verilog-2001
 // =============================================================================
@@ -11,21 +12,16 @@
 `timescale 1ns / 1ps
 
 module bg_rom #(
-    parameter MEM_FILE = "bg_stage.mem"
+    parameter BG_MEM_FILE  = "bg_stage.mem",
+    parameter PAL_MEM_FILE = "bg_palette.mem"
 ) (
     input  wire              clk,
+    input  wire              en,
     input  wire [9:0]        pixel_x,
     input  wire [9:0]        pixel_y,
     input  wire signed [4:0] parallax_x, // Subtle +/-8 texel skyline parallax pan
     output reg  [15:0]       bg_rgb
 );
-
-    (* rom_style = "block" *)
-    reg [15:0] rom [0:76799];
-
-    initial begin
-        $readmemh(MEM_FILE, rom);
-    end
 
     // 2x2 integer scale: 640x480 -> 320x240 (with skyline parallax on upper half)
     wire [8:0] base_x = (pixel_x < 10'd640) ? pixel_x[9:1] : 9'd0;
@@ -42,11 +38,31 @@ module bg_rom #(
     // bg_y * 320 + bg_x = (bg_y * 256) + (bg_y * 64) + bg_x (zero DSPs)
     wire [16:0] addr = {1'b0, bg_y, 8'd0} + {3'd0, bg_y, 6'd0} + {8'd0, bg_x};
 
-    // 2-stage registered BRAM read (merges DOA_REG into RAMB36E1 for fast timing)
-    reg [15:0] bg_s1;
+    wire [5:0] bg_idx;
+
+    bram_rom_8b #(
+        .DEPTH    (76800),
+        .ADDR_W   (17),
+        .DATA_W   (6),
+        .MEM_FILE (BG_MEM_FILE)
+    ) u_bg_mem (
+        .clk  (clk),
+        .en   (en),
+        .addr (addr),
+        .dout (bg_idx)
+    );
+
+    reg [15:0] pal_rom [0:63];
+
+    initial begin
+        $readmemh(PAL_MEM_FILE, pal_rom);
+    end
+
+    reg en_s1;
     always @(posedge clk) begin
-        bg_s1  <= rom[addr];
-        bg_rgb <= bg_s1;
+        en_s1 <= en;
+        if (en_s1)
+            bg_rgb <= pal_rom[bg_idx];
     end
 
 endmodule

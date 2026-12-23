@@ -14,22 +14,25 @@
 module bram_rom_8b #(
     parameter DEPTH    = 73728,
     parameter ADDR_W   = 17,
+    parameter DATA_W   = 8,
     parameter MEM_FILE = "p1_sprites.mem"
 ) (
     input  wire              clk,
+    input  wire              en,
     input  wire [ADDR_W-1:0] addr,
-    output reg  [7:0]        dout
+    output reg  [DATA_W-1:0] dout
 );
 
     (* rom_style = "block" *)
-    reg [7:0] rom [0:DEPTH-1];
+    reg [DATA_W-1:0] rom [0:DEPTH-1];
 
     initial begin
         $readmemh(MEM_FILE, rom);
     end
 
     always @(posedge clk) begin
-        dout <= rom[addr];
+        if (en)
+            dout <= rom[addr];
     end
 
 endmodule

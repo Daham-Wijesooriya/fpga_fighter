@@ -40,7 +40,7 @@ module fx_rom #(
     input  wire [9:0]  p2_atk_y0,
     input  wire [9:0]  p2_atk_y1,
     // Compositor output
-    output wire        fx_active,
+    output reg         fx_active,
     output reg  [15:0] fx_rgb
 );
 
@@ -111,6 +111,7 @@ module fx_rom #(
         .MEM_FILE (FX_MEM_FILE)
     ) u_fx_bram (
         .clk  (clk),
+        .en   (in_any),
         .addr (fx_addr),
         .dout (idx_s1)
     );
@@ -123,13 +124,12 @@ module fx_rom #(
         $readmemh(PAL_MEM_FILE, pal_rom);
     end
 
-    reg opaque_s2;
+    reg in_s1;
 
     always @(posedge clk) begin
-        opaque_s2 <= (idx_s1 != 8'd0);
+        in_s1     <= in_any;
+        fx_active <= in_s1 && (idx_s1 != 8'd0);
         fx_rgb    <= pal_rom[idx_s1];
     end
-
-    assign fx_active = in_any && opaque_s2;
 
 endmodule

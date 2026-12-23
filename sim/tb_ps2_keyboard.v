@@ -22,9 +22,9 @@ module tb_ps2_keyboard;
     wire       rx_done;
     wire [7:0] rx_data;
 
-    wire p1_left, p1_right, p1_jump, p1_crouch, p1_attack, p1_kick, p1_super;
-    wire p2_left, p2_right, p2_jump, p2_crouch, p2_attack, p2_kick, p2_super;
-    wire rematch;
+    wire p1_left, p1_right, p1_jump, p1_crouch, p1_attack, p1_kick, p1_special, p1_super;
+    wire p2_left, p2_right, p2_jump, p2_crouch, p2_attack, p2_kick, p2_special, p2_super;
+    wire rematch, select_back;
 
     ps2_rx u_rx (
         .clk      (clk),
@@ -44,17 +44,20 @@ module tb_ps2_keyboard;
         .p1_right  (p1_right),
         .p1_jump   (p1_jump),
         .p1_crouch (p1_crouch),
-        .p1_attack (p1_attack),
-        .p1_kick   (p1_kick),
-        .p1_super  (p1_super),
-        .p2_left   (p2_left),
-        .p2_right  (p2_right),
-        .p2_jump   (p2_jump),
-        .p2_crouch (p2_crouch),
-        .p2_attack (p2_attack),
-        .p2_kick   (p2_kick),
-        .p2_super  (p2_super),
-        .rematch   (rematch)
+        .p1_attack   (p1_attack),
+        .p1_kick     (p1_kick),
+        .p1_special  (p1_special),
+        .p1_super    (p1_super),
+        .p2_left     (p2_left),
+        .p2_right    (p2_right),
+        .p2_jump     (p2_jump),
+        .p2_crouch   (p2_crouch),
+        .p2_attack   (p2_attack),
+        .p2_kick     (p2_kick),
+        .p2_special  (p2_special),
+        .p2_super    (p2_super),
+        .rematch     (rematch),
+        .select_back (select_back)
     );
 
     initial begin
@@ -138,17 +141,33 @@ module tb_ps2_keyboard;
         send_ps2_byte(8'h75, 1'b0);
         expect_bit(p2_jump, 1'b0, "P2 Up no-E0 break");
 
-        // 4. P2 Numpad 1 (Punch), Numpad 3 (Kick), Numpad 0 (Super) + P1 H (Kick) + Space
+        // 4. P2 Numpad 1/3/5/0 + P1 H/R + Space + Tab
         send_ps2_byte(8'h33, 1'b0); // P1 H kick make
+        send_ps2_byte(8'h2D, 1'b0); // P1 R special make
         send_ps2_byte(8'h69, 1'b0); // KP1 make
         send_ps2_byte(8'h7A, 1'b0); // KP3 kick make
+        send_ps2_byte(8'h73, 1'b0); // KP5 special make
         send_ps2_byte(8'h70, 1'b0); // KP0 make
         send_ps2_byte(8'h29, 1'b0); // Space make
-        expect_bit(p1_kick,   1'b1, "P1 H kick");
-        expect_bit(p2_attack, 1'b1, "P2 KP1 punch");
-        expect_bit(p2_kick,   1'b1, "P2 KP3 kick");
-        expect_bit(p2_super,  1'b1, "P2 KP0 super");
-        expect_bit(rematch,   1'b1, "Space rematch");
+        send_ps2_byte(8'h0D, 1'b0); // Tab make
+        expect_bit(p1_kick,     1'b1, "P1 H kick");
+        expect_bit(p1_special,  1'b1, "P1 R special");
+        expect_bit(p2_attack,   1'b1, "P2 KP1 punch");
+        expect_bit(p2_kick,     1'b1, "P2 KP3 kick");
+        expect_bit(p2_special,  1'b1, "P2 KP5 special");
+        expect_bit(p2_super,    1'b1, "P2 KP0 super");
+        expect_bit(rematch,     1'b1, "Space rematch");
+        expect_bit(select_back, 1'b1, "Tab select_back");
+
+        // Release Tab & verify I fallback for P2 special
+        send_ps2_byte(8'hF0, 1'b0);
+        send_ps2_byte(8'h0D, 1'b0);
+        send_ps2_byte(8'hF0, 1'b0);
+        send_ps2_byte(8'h73, 1'b0);
+        expect_bit(select_back, 1'b0, "Tab break");
+        expect_bit(p2_special,  1'b0, "KP5 break");
+        send_ps2_byte(8'h43, 1'b0); // I make
+        expect_bit(p2_special,  1'b1, "P2 I special");
 
         // 5. Parity error rejection: corrupted 'D' (0x23) must be ignored
         send_ps2_byte(8'h23, 1'b1);
